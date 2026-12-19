@@ -17,8 +17,21 @@ const app = createApp();
  * /health gets a 503 "starting", so nothing runs against a half-migrated database.
  */
 let ready = false;
-const http = createServer((req, res) => {
-  if (!ready && !(req.url ?? '').startsWith('/health')) {
+let lastDbCode: string | null = null;      // only the error code is shown on /health (the full message stays in the log)
+const dbWhere = `${env.db.user}@${env.db.host}:${env.db.port}/${env.db.database}`;
+async function dbUp(): Promise<boolean> {
+  try { await Promise.race([pool.query('SELECT 1'), new Promise((_, no) => setTimeout(() => no(new Error('database did not answer within 3 seconds')), 3000))]); return true; }
+  catch (e: any) { lastDbCode = String(e?.code ?? 'UNREACHABLE'); logger.warn({ database: dbWhere, code: e?.code, reason: String(e?.sqlMessage ?? e?.message ?? e).slice(0, 200) }, 'database check failed'); return false; }
+}
+const http = createServer(async (req, res) => {
+  // /health says whether the app is up, whether start-up finished, and whether the database answers: enough to see what is wrong without a log
+  if ((req.url ?? '').split('?')[0] === '/health') {
+    const db = await dbUp();
+    res.writeHead(200, { 'Content-Type': 'application/json' });
+    res.end(JSON.stringify({ ok: true, ready, db, ...(db ? {} : { db_problem: lastDbCode }) }));
+    return;
+  }
+  if (!ready) {
     res.writeHead(503, { 'Content-Type': 'application/json', 'Retry-After': '5' });
     res.end(JSON.stringify({ error: { code: 'STARTING', message: 'The server is starting. Try again in a few seconds.' } }));
     return;
@@ -45,7 +58,11 @@ async function prepare() {
 (async function boot() {
   for (let attempt = 1; ; attempt++) {
     try { await prepare(); return; }
-    catch (err) { logger.fatal({ err, attempt }, 'startup could not finish (migration or database problem); trying again in 15 seconds'); await new Promise((r) => setTimeout(r, 15_000)); }
+    catch (err: any) {
+      lastDbCode = String(err?.code ?? 'STARTUP_FAILED');
+      logger.fatal({ attempt, database: dbWhere, code: err?.code, reason: String(err?.sqlMessage ?? err?.message ?? err).slice(0, 200) }, `startup could not finish: check DB_HOST, DB_PORT, DB_USER, DB_PASSWORD and DB_NAME; trying again in 15 seconds`);
+      await new Promise((r) => setTimeout(r, 15_000));
+    }
   }
 })();
 
