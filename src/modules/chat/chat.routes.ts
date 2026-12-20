@@ -40,7 +40,7 @@ const MAX_SOCKET_MS = 60 * 60_000; // never stay connected longer than an hour w
 
 /** Real-time layer. Rooms: `d:<distributorId>` for the whole team, `r:<retailerId>` for the retailer. */
 export async function attachSocket(http: HttpServer) {
-  const io = new Server(http, { cors: { origin: process.env.CORS_ORIGIN ? process.env.CORS_ORIGIN.split(',') : '*' } });
+  const io = new Server(http, { cors: { origin: process.env.CORS_ORIGIN ? process.env.CORS_ORIGIN.split(',').map((o) => o.trim()) : process.env.NODE_ENV === 'production' ? ['https://aayme.com', 'https://www.aayme.com'] : '*' } });
 
   // With several API servers, set REDIS_URL so messages reach sockets connected to any server.
   if (process.env.REDIS_URL) {

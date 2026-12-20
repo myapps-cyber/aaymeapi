@@ -57,7 +57,9 @@ export function createApp() {
   const trustProxy = process.env.TRUST_PROXY ?? (process.env.VERCEL ? '1' : '');
   if (trustProxy) app.set('trust proxy', Number(trustProxy));
   // Production: only the listed origins may call the API from a browser (native apps send no Origin and are unaffected). Unset = no cross-origin access.
-  app.use(cors(process.env.CORS_ORIGIN ? { origin: process.env.CORS_ORIGIN.split(',') } : env.isProd ? { origin: false } : undefined));
+  // Unset in production = the AAYME website itself (aayme.com and www), so a missing variable cannot take the website offline.
+  const corsOrigins = (process.env.CORS_ORIGIN ?? (env.isProd ? 'https://aayme.com,https://www.aayme.com' : '')).split(',').map((o) => o.trim()).filter(Boolean);
+  app.use(cors(corsOrigins.length ? { origin: corsOrigins } : undefined));
   // catalog imports send up to 500 rows. The payment webhook also keeps the exact bytes: its signature covers them.
   app.use(express.json({ limit: '1mb', verify: (req, _res, buf) => { if ((req as any).originalUrl.startsWith('/api/v1/payments/webhook')) (req as any).rawBody = buf; } }));
   app.use((req, res, next) => {
