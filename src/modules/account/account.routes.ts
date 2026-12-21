@@ -10,6 +10,9 @@ import { env } from '../../config/env';
 import { audit } from '../../utils/audit';
 import { AppError, asyncHandler } from '../../utils/errors';
 
+const revoke = (userId: number, where: string, args: unknown[]) =>
+  exec(pool, `UPDATE refresh_tokens SET revoked_at = UTC_TIMESTAMP() WHERE user_id = ? AND revoked_at IS NULL AND ${where}`, [userId, ...args]);
+
 export const accountRouter = Router();
 accountRouter.use(authenticate);
 
@@ -112,6 +115,23 @@ accountRouter.delete('/', asyncHandler(async (req, res) => {
   res.status(204).end();
 }));
 
+// Change the password while signed in. Needs the current one; every other device is signed out (the one that sends its refresh token stays).
+accountRouter.put('/password', asyncHandler(async (req, res) => {
+  const b = z.object({ current_password: z.string().min(1).max(100), new_password: z.string().min(8).max(100), refresh_token: z.string().min(10).optional() }).parse(req.body);
+  const id = req.auth!.userId;
+  const u = await q1<any>(pool, 'SELECT * FROM users WHERE id = ?', [id]);
+  if (!u || !(await bcrypt.compare(b.current_password, u.password_hash))) {
+    await audit(id, 'auth.password_change_failed', 'user', id);
+    throw new AppError(401, 'BAD_CREDENTIALS', 'The current password is wrong');
+  }
+  if (b.new_password === b.current_password) throw new AppError(400, 'SAME_PASSWORD', 'Choose a password that is different from the current one');
+  await exec(pool, 'UPDATE users SET password_hash = ? WHERE id = ?', [await hashPassword(b.new_password), id]);
+  const mine = b.refresh_token ? await q1<any>(pool, 'SELECT session_id FROM refresh_tokens WHERE user_id = ? AND token_hash = ?', [id, crypto.createHash('sha256').update(b.refresh_token).digest('hex')]) : null;
+  const r = mine?.session_id ? await revoke(id, 'session_id <> ?', [mine.session_id]) : await revoke(id, '1 = 1', []);
+  await audit(id, 'auth.password_changed', 'user', id, { sessions_revoked: r.affectedRows });
+  res.json({ changed: true, signed_out_elsewhere: r.affectedRows });
+}));
+
 // Recent sign-ins and failed attempts on this account, newest first, so odd activity is easy to spot.
 accountRouter.get('/login-history', asyncHandler(async (req, res) => {
   const rows = await q<any>(pool, `SELECT id, action, meta, created_at FROM audit_log
@@ -132,8 +152,6 @@ accountRouter.get('/sessions', asyncHandler(async (req, res) => {
   res.json({ sessions: rows.map((r) => ({ id: r.session_id, started_at: r.started_at, last_active_at: r.last_active_at, device: r.user_agent, ip: r.ip })) });
 }));
 
-const revoke = (userId: number, where: string, args: unknown[]) =>
-  exec(pool, `UPDATE refresh_tokens SET revoked_at = UTC_TIMESTAMP() WHERE user_id = ? AND revoked_at IS NULL AND ${where}`, [userId, ...args]);
 
 // "Sign out everywhere else": keeps the session that owns the refresh token you send.
 accountRouter.post('/sessions/revoke-others', asyncHandler(async (req, res) => {
