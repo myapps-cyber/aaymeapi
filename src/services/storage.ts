@@ -117,3 +117,14 @@ export function sniffImage(b: Buffer): ImageMime | null {
   if (b.length > 12 && b.subarray(0, 4).toString() === 'RIFF' && b.subarray(8, 12).toString() === 'WEBP') return 'image/webp';
   return null;
 }
+
+/** Where files go and whether that place works, for /health: a missing or read-only upload folder is found before the first upload fails. */
+export async function storageStatus(): Promise<{ storage: string; storage_ok: boolean; storage_problem?: string }> {
+  const kind = process.env.STORAGE ?? (process.env.VERCEL ? 'db' : 'local');
+  if (kind !== 'local') return { storage: kind, storage_ok: true };
+  try {
+    await fs.promises.mkdir(root(), { recursive: true });
+    await fs.promises.access(root(), fs.constants.W_OK);
+    return { storage: 'local', storage_ok: true };
+  } catch (e: any) { return { storage: 'local', storage_ok: false, storage_problem: String(e?.code ?? 'UNWRITABLE') }; }
+}

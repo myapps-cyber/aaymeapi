@@ -37,6 +37,9 @@ DB_HOST=127.0.0.1  DB_PORT=3306  DB_USER=aayme  DB_PASSWORD=...  DB_NAME=aayme
 JWT_SECRET=<node -e "console.log(require('crypto').randomBytes(48).toString('hex'))">
 CORS_ORIGIN=https://aayme.com,https://www.aayme.com
 STORAGE=local                       # photos are kept on the server disk (UPLOAD_DIR), so back that folder up too
+UPLOAD_DIR=/home/<hostinger-user>/aayme-uploads   # OUTSIDE the app folder, so a redeploy never deletes uploads (see "Uploaded files")
+FILES_MAX_MB=25                     # biggest single file in the file library
+FILES_QUOTA_MB=500                  # file space per person
 CRON_SECRET=<another long random value>
 # SMTP_* and MSG91_* for the sign-in / reset codes
 # Do NOT set TEST_OTP.
@@ -80,3 +83,15 @@ nginx for the site: same block with `server_name aayme.com www.aayme.com;` and `
 - The Android app and the Play Console links already point at `https://api.aayme.com` (`/privacy`, `/account-deletion`).
 - Updating later: `git pull && npm ci && npm run build && pm2 restart aayme-api` (website the same with `aayme-web`).
 - Docker is also supported (`Dockerfile`, `docker-compose.yml`) if you prefer containers; mount `/app/uploads` as a volume.
+
+
+## Uploaded files (photos and the file library)
+
+Everything people upload (product photos, shop photos, banners, support attachments and the **file library** at `/files` on the website, `POST /api/v1/files` on the API) is saved by the API in one folder, `UPLOAD_DIR`, and indexed in the database.
+
+1. **Make the folder once, outside the app folder.** In hPanel → File Manager (or SSH) create `/home/<your-hostinger-user>/aayme-uploads`. Hostinger replaces the app folder on every deploy, so a folder *inside* it (the default `uploads/`) would be emptied by the next redeploy. Set `UPLOAD_DIR` to its full path in the Node.js app's Environment Variables and restart.
+2. **Check it.** `https://api.aayme.com/health` must show `"storage":"local","storage_ok":true`. `storage_ok:false` with a `storage_problem` code (`EACCES`, `ENOENT`) means the folder is missing or not writable by the app.
+3. **Back it up.** The database backup does not contain the files themselves: include this folder in your Hostinger backups or copy it regularly. The `user_files` table and the folder belong together.
+4. **Limits.** `FILES_MAX_MB` (default 25) per file and `FILES_QUOTA_MB` (default 500) per person. Hostinger's web server must allow bodies of that size (nginx `client_max_body_size 30m;` if you run your own nginx).
+5. **Allowed types.** Images (jpg, png, webp, gif), pdf, Word/Excel/PowerPoint (doc, docx, xls, xlsx, ppt, pptx), OpenDocument (odt, ods), zip, mp4/mov, mp3/wav and text (txt, csv, tsv, json, md, log). The bytes must match the extension; HTML, SVG, scripts and programs are refused. Files are private: only the owner and an admin can open them, and every download is sent as an attachment with `nosniff`.
+6. **Bigger later?** Set `STORAGE=s3` with an S3-compatible bucket (see `src/services/storage.ts`) and nothing else changes.

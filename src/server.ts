@@ -1,3 +1,4 @@
+import { storageStatus } from './services/storage';
 import { createServer } from 'http';
 import { migrate } from '../scripts/migrate';
 import { createApp } from './app';
@@ -28,7 +29,8 @@ const http = createServer(async (req, res) => {
   if ((req.url ?? '').split('?')[0] === '/health') {
     const db = await dbUp();
     res.writeHead(200, { 'Content-Type': 'application/json' });
-    res.end(JSON.stringify({ ok: true, ready, db, ...(db ? {} : { db_problem: lastDbCode }) }));
+    const st = await storageStatus();
+    res.end(JSON.stringify({ ok: true, ready, db, ...(db ? {} : { db_problem: lastDbCode }), ...st }));
     return;
   }
   if (!ready) {
