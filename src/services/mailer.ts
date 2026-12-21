@@ -27,7 +27,16 @@ function getTransporter(): Transporter | null {
   return transporter;
 }
 
+let lastErrorCode: string | null = null;
+/** The error code of the most recent failed send (for /health, so a wrong SMTP password shows up without reading logs). Never a message or a secret. */
+export const mailLastError = (): string | null => lastErrorCode;
+
 export async function sendMail(mail: Mail) {
+  try { await deliver(mail); lastErrorCode = null; }
+  catch (err: any) { lastErrorCode = String(err?.code ?? (/Resend (\d+)/.exec(String(err?.message))?.[0] ?? 'MAIL_ERROR')).slice(0, 40); throw err; }
+}
+
+async function deliver(mail: Mail) {
   // Under test, mail is captured unless a test points SMTP_HOST at a local fake SMTP server.
   if (env.isTest && !process.env.SMTP_HOST) { testOutbox.push(mail); return; }
   // Preferred: Resend's HTTPS API (works on serverless hosts where SMTP ports are blocked). RESEND_API_KEY + MAIL_FROM ("AAYME <no-reply@yourdomain>").

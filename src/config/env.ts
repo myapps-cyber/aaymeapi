@@ -70,6 +70,8 @@ export const env = {
   get freeOnboarding() { return process.env.FREE_ONBOARDING !== '0'; },
   adminRequires2fa:process.env.ADMIN_REQUIRE_2FA ? process.env.ADMIN_REQUIRE_2FA === '1' : isProd,
   uploadDir: process.env.UPLOAD_DIR ?? 'uploads',
+  /** bcrypt cost for new password hashes (12 = about a quarter of a second per hash). Tests use the minimum so they stay fast. */
+  bcryptCost: isTest ? 4 : Math.min(14, Math.max(10, Number(process.env.BCRYPT_COST ?? 12) || 12)),
   accessTtlMin: Number(process.env.ACCESS_TTL_MIN ?? 15),
   refreshTtlDays: Number(process.env.REFRESH_TTL_DAYS ?? 30),
   /** Returning OTP codes in API responses is a development convenience and is impossible in production. */

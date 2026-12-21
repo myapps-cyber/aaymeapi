@@ -1,4 +1,5 @@
 import bcrypt from 'bcryptjs';
+import { hashPassword } from '../../utils/password';
 import { Router } from 'express';
 import { z } from 'zod';
 import { exec, pool, q, q1, withTx } from '../../db/pool';
@@ -38,7 +39,7 @@ customerRouter.post('/register', asyncHandler(async (req, res) => {
     name: z.string().trim().min(2).max(120), phone, password: z.string().min(8).max(100), email: z.string().trim().toLowerCase().email().max(190).optional(),
     ...place, store_code: z.string().trim().max(300).optional(),
   }).parse(req.body);
-  const hash = await bcrypt.hash(b.password, 10);
+  const hash = await hashPassword(b.password);
   const code = b.store_code ? codeFromQr(b.store_code) : null;
   let id: number; let joined: any = null;
   try {

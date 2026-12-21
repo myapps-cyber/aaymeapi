@@ -1,4 +1,5 @@
 import bcrypt from 'bcryptjs';
+import { hashPassword } from '../../utils/password';
 import { Router } from 'express';
 import { z } from 'zod';
 import { exec, pool, q, q1, withTx } from '../../db/pool';
@@ -61,7 +62,7 @@ subRetailRouter.post('/subs', asyncHandler(async (req, res) => {
   const me = req.auth!.userId;
   await mustBeMain(me);
   const b = newSub.parse(req.body);
-  const hash = await bcrypt.hash(b.password, 10);
+  const hash = await hashPassword(b.password);
   let id: number;
   try {
     id = await withTx(async (c) => {
@@ -105,7 +106,7 @@ subRetailRouter.post('/subs/:id/password', asyncHandler(async (req, res) => {
   const u = await q1<any>(pool, 'SELECT id FROM users WHERE id = ? AND created_by = ?', [id, me]);
   if (!u) throw new AppError(403, 'NOT_YOUR_LOGIN', 'This shop made its own login. They can use "Forgot password" on the sign-in screen.');
   await withTx(async (c) => {
-    await exec(c, 'UPDATE users SET password_hash = ?, failed_logins = 0, locked_until = NULL WHERE id = ?', [await bcrypt.hash(password, 10), id]);
+    await exec(c, 'UPDATE users SET password_hash = ?, failed_logins = 0, locked_until = NULL WHERE id = ?', [await hashPassword(password), id]);
     await exec(c, 'UPDATE refresh_tokens SET revoked_at = UTC_TIMESTAMP() WHERE user_id = ? AND revoked_at IS NULL', [id]);
   });
   await audit(me, 'network.sub_retailer_password_set', 'user', id, {});

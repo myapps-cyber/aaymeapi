@@ -1,4 +1,5 @@
 import bcrypt from 'bcryptjs';
+import { hashPassword } from '../../utils/password';
 import { Request, Response, Router } from 'express';
 import { z } from 'zod';
 import { exec, pool, q, q1, withTx } from '../../db/pool';
@@ -87,7 +88,7 @@ staffOnboardingRouter.post('/', requireStaffAction('create_distributors'), async
   try {
     const r = await exec(pool, `INSERT INTO onboarding_requests (created_by, phone, email, owner_name, password_hash, business_name, gst_no, address, city, pincode, permissions, category_ids, review_required,
       plan_id, plan_name, days, amount_paise, method, idempotency_key) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
-      [me, b.phone, b.email ?? null, b.name, await bcrypt.hash(b.password, 10), b.business_name, b.gst_no ?? null, b.address ?? null, b.city ?? null, b.pincode ?? null,
+      [me, b.phone, b.email ?? null, b.name, await hashPassword(b.password), b.business_name, b.gst_no ?? null, b.address ?? null, b.city ?? null, b.pincode ?? null,
         JSON.stringify(permissions), JSON.stringify(categories), review ? 1 : 0, plan.id, plan.name, plan.days, free ? 0 : plan.price_paise, free ? 'upi' : b.method, key]);
     id = r.insertId;
   } catch (e) { return dupToConflict(e); }

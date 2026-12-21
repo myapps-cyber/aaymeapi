@@ -1,4 +1,5 @@
 import crypto from 'crypto';
+import { hashPassword } from '../../utils/password';
 import { Router } from 'express';
 import bcrypt from 'bcryptjs';
 import { z } from 'zod';
@@ -100,7 +101,7 @@ accountRouter.delete('/', asyncHandler(async (req, res) => {
     }
     if (a.role === 'retailer') await exec(c, "UPDATE retailer_profiles SET shop_name = 'Deleted shop', address = NULL WHERE user_id = ?", [a.userId]);
     await exec(c, "UPDATE users SET name = 'Deleted user', phone = ?, email = NULL, is_active = 0, password_hash = ? WHERE id = ?", [
-      `D${a.userId}`, await bcrypt.hash(crypto.randomBytes(24).toString('hex'), 10), a.userId,
+      `D${a.userId}`, await hashPassword(crypto.randomBytes(24).toString('hex')), a.userId,
     ]);
     await exec(c, 'UPDATE refresh_tokens SET revoked_at = UTC_TIMESTAMP() WHERE user_id = ? AND revoked_at IS NULL', [a.userId]);
     await exec(c, 'DELETE FROM push_tokens WHERE user_id = ?', [a.userId]);

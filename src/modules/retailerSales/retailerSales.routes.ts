@@ -1,4 +1,5 @@
 import bcrypt from 'bcryptjs';
+import { hashPassword } from '../../utils/password';
 import { Router } from 'express';
 import { z } from 'zod';
 import { Conn, exec, pool, q, q1, withTx } from '../../db/pool';
@@ -156,7 +157,7 @@ distributorSalesRouter.post('/sell', asyncHandler(async (req, res) => {
         retailerId = existing.id;                                    // an AAYME retailer who is not yet a customer of this distributor: the sale still goes to them
       } else {
         generated = b.retailer!.password ?? null;
-        const hash = await bcrypt.hash(generated ?? `Aayme@${Math.random().toString(36).slice(2, 10)}`, 10);
+        const hash = await hashPassword(generated ?? `Aayme@${Math.random().toString(36).slice(2, 10)}`);
         const u = await exec(c, "INSERT INTO users (role, phone, name, password_hash, created_by) VALUES ('retailer',?,?,?,?)", [r.phone, r.name, hash, d]);
         await exec(c, 'INSERT INTO retailer_profiles (user_id, shop_name, pincode, address) VALUES (?,?,?,?)', [u.insertId, r.shop_name, r.pincode, r.address ?? null]);
         await exec(c, "INSERT INTO retailer_distributor_relations (retailer_id, distributor_id, is_primary, status, requested_by) VALUES (?,?,1,'active','distributor')", [u.insertId, d]);

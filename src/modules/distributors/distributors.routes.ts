@@ -1,4 +1,5 @@
 import { Router } from 'express';
+import { hashPassword } from '../../utils/password';
 import bcrypt from 'bcryptjs';
 import { z } from 'zod';
 import { exec, pool, q, q1, withTx } from '../../db/pool';
@@ -90,7 +91,7 @@ distributorRouter.post('/employees', requireRole('distributor'), asyncHandler(as
   if (await q1(pool, 'SELECT id FROM users WHERE phone = ?', [b.phone])) throw new AppError(409, 'PHONE_TAKEN', 'Phone already registered');
   if (b.email && (await q1(pool, 'SELECT id FROM users WHERE email = ?', [b.email]))) throw new AppError(409, 'EMAIL_TAKEN', 'Email already registered');
   const r = await exec(pool, "INSERT INTO users (role, phone, email, name, password_hash, owner_distributor_id, created_by, employee_kind) VALUES ('employee',?,?,?,?,?,?,?)", [
-    b.phone, b.email ?? null, b.name, await bcrypt.hash(b.password, 10), id, id, b.kind,
+    b.phone, b.email ?? null, b.name, await hashPassword(b.password), id, id, b.kind,
   ]);
   await audit(id, 'employee.create', 'user', r.insertId, { phone: b.phone });
   res.status(201).json({ id: r.insertId, phone: b.phone, name: b.name, kind: b.kind });
@@ -241,7 +242,7 @@ distributorRouter.post('/retailer-accounts', requireRole('distributor', 'employe
     managedBy = b.managed_by_id;
   }
 
-  const hash = await bcrypt.hash(b.password, 10);
+  const hash = await hashPassword(b.password);
   let id: number;
   try {
     id = await withTx(async (c) => {

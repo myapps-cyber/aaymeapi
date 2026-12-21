@@ -1,4 +1,5 @@
 import crypto from 'crypto';
+import { hashPassword, needsRehash } from '../../utils/password';
 import { Router } from 'express';
 import bcrypt from 'bcryptjs';
 import { z } from 'zod';
@@ -34,7 +35,7 @@ const registerSchema = z.discriminatedUnion('role', [
 ]);
 
 const sha = (s: string) => crypto.createHash('sha256').update(s).digest('hex');
-const DUMMY_HASH = bcrypt.hashSync('dummy-password', 10);
+const DUMMY_HASH = bcrypt.hashSync('dummy-password', env.bcryptCost);   // same cost as real hashes, so a missing user takes as long as a wrong password
 
 const MAX_FAILED_LOGINS = 10;
 const LOCK_MINUTES = 15;
@@ -96,7 +97,7 @@ export async function smsCode(phone: string, code: string, userId: number): Prom
 // ---------- register / login / refresh / logout ----------
 authRouter.post('/register', asyncHandler(async (req, res) => {
   const b = registerSchema.parse(req.body);
-  const hash = await bcrypt.hash(b.password, 10);
+  const hash = await hashPassword(b.password);
   let id: number;
   try {
     id = await withTx(async (c) => {
@@ -195,6 +196,7 @@ authRouter.post('/login', asyncHandler(async (req, res) => {
     throw new AppError(401, 'BAD_CREDENTIALS', 'Invalid phone or password');
   }
   await requireSecondFactor(u, b.totp);
+  if (needsRehash(u.password_hash)) await exec(pool, 'UPDATE users SET password_hash = ? WHERE id = ?', [await hashPassword(b.password), u.id]);   // older, cheaper hashes are upgraded as people sign in
   if (u.failed_logins || u.locked_until) await exec(pool, 'UPDATE users SET failed_logins = 0, locked_until = NULL WHERE id = ?', [u.id]);
   await audit(u.id, 'auth.login', 'user', u.id, { via: 'password', ip: req.ip ?? null, device: String(req.headers['user-agent'] ?? '').slice(0, 120) });
   res.json({ id: u.id, role: u.role, ...(await issueTokens(u.id, u.role, u.owner_distributor_id, { req })) });
@@ -268,7 +270,7 @@ authRouter.post('/otp/verify', asyncHandler(async (req, res) => {
   // receiving the code proves control of the inbox
   if (u.email && !u.email_verified_at) await exec(pool, 'UPDATE users SET email_verified_at = UTC_TIMESTAMP() WHERE id = ?', [u.id]);
   if (b.purpose === 'reset') {
-    await exec(pool, 'UPDATE users SET password_hash = ?, failed_logins = 0, locked_until = NULL WHERE id = ?', [await bcrypt.hash(b.new_password!, 10), u.id]);
+    await exec(pool, 'UPDATE users SET password_hash = ?, failed_logins = 0, locked_until = NULL WHERE id = ?', [await hashPassword(b.new_password!), u.id]);
     await exec(pool, 'UPDATE refresh_tokens SET revoked_at = UTC_TIMESTAMP() WHERE user_id = ? AND revoked_at IS NULL', [u.id]);
     await audit(u.id, 'auth.password_reset', 'user', u.id);
   }

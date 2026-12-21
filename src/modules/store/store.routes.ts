@@ -1,4 +1,5 @@
 import crypto from 'crypto';
+import { hashPassword } from '../../utils/password';
 import bcrypt from 'bcryptjs';
 import express, { Router } from 'express';
 import { z } from 'zod';
@@ -290,7 +291,7 @@ storeRouter.post('/customers', asyncHandler(async (req, res) => {
     const c = await addStoreCustomer(pool, s.retailer_id, { name: b.name, phone: b.phone, source: 'manual' });
     return res.status(201).json({ id: c.id, name: c.name, phone: c.phone, has_app: !!c.customer_id });
   }
-  const hash = await bcrypt.hash(b.password, 10);
+  const hash = await hashPassword(b.password);
   let row: any;
   try {
     row = await withTx(async (c) => {
@@ -318,7 +319,7 @@ storeRouter.post('/customers/:id/password', asyncHandler(async (req, res) => {
   const s = await myStore(req);
   const sc = await q1<any>(pool, "SELECT sc.customer_id FROM store_customers sc JOIN users u ON u.id = sc.customer_id AND u.role = 'customer' AND u.created_by = sc.retailer_id WHERE sc.id = ? AND sc.retailer_id = ?", [idParam(req), s.retailer_id]);
   if (!sc) throw notFound('Customer login made by your store');
-  await exec(pool, 'UPDATE users SET password_hash = ?, failed_logins = 0, locked_until = NULL WHERE id = ?', [await bcrypt.hash(password, 10), sc.customer_id]);
+  await exec(pool, 'UPDATE users SET password_hash = ?, failed_logins = 0, locked_until = NULL WHERE id = ?', [await hashPassword(password), sc.customer_id]);
   await exec(pool, 'UPDATE refresh_tokens SET revoked_at = UTC_TIMESTAMP() WHERE user_id = ? AND revoked_at IS NULL', [sc.customer_id]);
   await audit(req.auth!.userId, 'store.customer_password_set', 'user', sc.customer_id);
   res.json({ ok: true });

@@ -1,4 +1,5 @@
 import { NEAR_METRES } from '../field/field.routes';
+import { hashPassword } from '../../utils/password';
 import { Router } from 'express';
 import { z } from 'zod';
 import { exec, pool, q, q1 } from '../../db/pool';
@@ -230,7 +231,7 @@ adminRouter.put('/users/:id/profile', asyncHandler(async (req, res) => {
       const emailChanged = b.email !== undefined && b.email !== cur.email;
       await exec(c, `UPDATE users SET name = COALESCE(?, name), phone = COALESCE(?, phone), email = IF(?, ?, email), email_verified_at = IF(?, NULL, email_verified_at),
         password_hash = COALESCE(?, password_hash) WHERE id = ?`, [
-        b.name ?? null, b.phone ?? null, emailChanged ? 1 : 0, b.email ?? null, emailChanged ? 1 : 0, b.password ? await bcrypt.hash(b.password, 10) : null, id,
+        b.name ?? null, b.phone ?? null, emailChanged ? 1 : 0, b.email ?? null, emailChanged ? 1 : 0, b.password ? await hashPassword(b.password) : null, id,
       ]);
       // a new password ends the person's sessions everywhere
       if (b.password) await exec(c, 'UPDATE refresh_tokens SET revoked_at = UTC_TIMESTAMP() WHERE user_id = ? AND revoked_at IS NULL', [id]);
@@ -345,7 +346,7 @@ adminRouter.post('/staff', asyncHandler(async (req, res) => {
   }).parse(req.body);
   const perms = { actions: cleanActions(b.actions), grantable: cleanGrantable(b.grantable) };
   if (b.role_id && !(await q1(pool, 'SELECT id FROM roles WHERE id = ?', [b.role_id]))) throw new AppError(400, 'BAD_ROLE', 'Unknown role');
-  const hash = await bcrypt.hash(b.password, 10);
+  const hash = await hashPassword(b.password);
   let id: number;
   try {
     id = await withTx(async (c) => {
@@ -382,7 +383,7 @@ adminRouter.put('/staff/:id', asyncHandler(async (req, res) => {
   if (b.actions || b.grantable) perms = { actions: b.actions ? cleanActions(b.actions) : perms.actions, grantable: b.grantable ? cleanGrantable(b.grantable) : perms.grantable };
 
   await exec(pool, 'UPDATE users SET name = COALESCE(?, name), is_active = COALESCE(?, is_active), staff_permissions = ?, role_id = ?, password_hash = COALESCE(?, password_hash) WHERE id = ?', [
-    b.name ?? null, b.is_active === undefined ? null : b.is_active ? 1 : 0, JSON.stringify(perms), roleId, b.password ? await bcrypt.hash(b.password, 10) : null, id,
+    b.name ?? null, b.is_active === undefined ? null : b.is_active ? 1 : 0, JSON.stringify(perms), roleId, b.password ? await hashPassword(b.password) : null, id,
   ]);
   // a switched-off person, or a new password, ends their sessions at once
   if (b.is_active === false || b.password) await exec(pool, 'UPDATE refresh_tokens SET revoked_at = UTC_TIMESTAMP() WHERE user_id = ? AND revoked_at IS NULL', [id]);
