@@ -95,3 +95,22 @@ Everything people upload (product photos, shop photos, banners, support attachme
 4. **Limits.** `FILES_MAX_MB` (default 25) per file and `FILES_QUOTA_MB` (default 500) per person. Hostinger's web server must allow bodies of that size (nginx `client_max_body_size 30m;` if you run your own nginx).
 5. **Allowed types.** Images (jpg, png, webp, gif), pdf, Word/Excel/PowerPoint (doc, docx, xls, xlsx, ppt, pptx), OpenDocument (odt, ods), zip, mp4/mov, mp3/wav and text (txt, csv, tsv, json, md, log). The bytes must match the extension; HTML, SVG, scripts and programs are refused. Files are private: only the owner and an admin can open them, and every download is sent as an attachment with `nosniff`.
 6. **Bigger later?** Set `STORAGE=s3` with an S3-compatible bucket (see `src/services/storage.ts`) and nothing else changes.
+
+
+## Email (sign-in codes for admin and staff, password reset)
+
+Admin and company-staff sign-ins, password resets and email verification need the API to send email. Without it the website shows "Could not email your sign-in code" and `https://api.aayme.com/health` shows `"mail":"none"`. The API sends through **Nodemailer (SMTP)**.
+
+1. In hPanel → **Emails**, create a mailbox such as `no-reply@aayme.com` (and give it a password).
+2. In the Node.js app's Environment Variables add:
+```
+SMTP_HOST=smtp.hostinger.com
+SMTP_PORT=465
+SMTP_SECURE=1
+SMTP_USER=no-reply@aayme.com            # the full mailbox address
+SMTP_PASS=<that mailbox's password>
+SMTP_FROM=AAYME <no-reply@aayme.com>    # must be the same mailbox
+```
+   (Port 587 with `SMTP_SECURE=0` also works.) Restart the app. `/health` now shows `"mail":"smtp"`.
+3. Admin sign-in needs an email address on the admin account. Check it with a real send: in the app's SSH terminal run `npm run mail-test -- you@gmail.com`. It prints `Test email sent`, or the exact reason it failed (wrong password, wrong port, blocked).
+4. Prefer an HTTPS mail API (for example Resend)? Set `RESEND_API_KEY` and `MAIL_FROM` instead; it takes priority over SMTP.

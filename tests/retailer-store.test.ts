@@ -413,6 +413,10 @@ describe('browsing without signing in', () => {
     const sv = (await request(app).get(`/api/v1/browse/stores/${r.id}`).expect(200)).body;
     expect(sv.store.id).toBe(r.id);
     expect((await request(app).get(`/api/v1/browse/stores/${r.id}/products`).expect(200)).body.products.length).toBe(1);
+    // one product for its own page
+    const pid = (await request(app).get(`/api/v1/browse/stores/${r.id}/products`)).body.products[0].id;
+    expect((await request(app).get(`/api/v1/browse/stores/${r.id}/products`).query({ id: pid }).expect(200)).body.products.map((x: any) => x.id)).toEqual([pid]);
+    expect((await request(app).get(`/api/v1/browse/stores/${r.id}/products`).query({ id: pid + 9999 }).expect(200)).body.products).toEqual([]);
     expect((await request(app).get('/api/v1/browse/ads').query({ position: 'home', pincode: '400001' }).expect(200)).body.banners).toEqual([]);
     // read-only and nothing personal
     await request(app).get('/api/v1/browse/home').query({ pincode: '12' }).expect(400);

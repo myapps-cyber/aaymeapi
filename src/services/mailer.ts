@@ -63,3 +63,6 @@ export function otpEmail(to: string, code: string, minutes: number, purpose: 'lo
       <p style="color:#6B7788;font-size:13px">Valid for ${minutes} minutes and works once. If you did not ask for it, ignore this email.</p></div>`,
   };
 }
+
+/** Which email provider is configured (for /health): the settings only, nothing is sent. Run `npm run mail-test` to try a real send. */
+export const mailStatus = (): 'resend' | 'smtp' | 'none' => (process.env.RESEND_API_KEY ? 'resend' : process.env.SMTP_HOST ? 'smtp' : 'none');

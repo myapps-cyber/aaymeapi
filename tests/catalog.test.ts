@@ -264,5 +264,9 @@ describe('what retailers see', () => {
     const search = (await request(app).get(`/api/v1/retailer/stores/${d.id}/products?q=soap`).set(auth(r.token))).body;
     expect(search.products.map((p: any) => p.name)).toEqual(['Zeta Soap', 'Alpha Soap']);
     expect((await request(app).get(`/api/v1/retailer/stores/${d.id}/products?category=Oils`).set(auth(r.token))).body.products).toHaveLength(1);
+    const first = (await request(app).get(`/api/v1/retailer/stores/${d.id}/products`).set(auth(r.token))).body.products[0].id;
+    expect((await request(app).get(`/api/v1/retailer/stores/${d.id}/products?id=${first}`).set(auth(r.token))).body.products.map((x: any) => x.id)).toEqual([first]);   // one product, for its own page
+    expect((await request(app).get(`/api/v1/retailer/stores/${d.id}/products?id=${first + 99999}`).set(auth(r.token))).body.products).toEqual([]);
+    expect((await request(app).get(`/api/v1/public/products?id=${first}`)).body.products.map((x: any) => x.id)).toEqual([first]);
   });
 });

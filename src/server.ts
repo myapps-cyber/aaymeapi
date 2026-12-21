@@ -1,3 +1,4 @@
+import { mailStatus } from './services/mailer';
 import { storageStatus } from './services/storage';
 import { createServer } from 'http';
 import { migrate } from '../scripts/migrate';
@@ -30,7 +31,7 @@ const http = createServer(async (req, res) => {
     const db = await dbUp();
     res.writeHead(200, { 'Content-Type': 'application/json' });
     const st = await storageStatus();
-    res.end(JSON.stringify({ ok: true, ready, db, ...(db ? {} : { db_problem: lastDbCode }), ...st }));
+    res.end(JSON.stringify({ ok: true, ready, db, ...(db ? {} : { db_problem: lastDbCode }), ...st, mail: mailStatus() }));
     return;
   }
   if (!ready) {

@@ -75,9 +75,10 @@ export async function presentProducts(c: Conn, rows: any[]) {
 }
 
 /** What a retailer may see of a distributor's catalog: active, not deleted; searchable. */
-export async function storefrontProducts(distributorId: number, opts: { q?: string; category?: string; limit?: number; offset?: number; retailerId?: number } = {}) {
+export async function storefrontProducts(distributorId: number, opts: { q?: string; category?: string; id?: number; limit?: number; offset?: number; retailerId?: number } = {}) {
   const where = ['distributor_id = ?', 'deleted_at IS NULL', 'is_active = 1', "review_status = 'approved'"];
   const args: unknown[] = [distributorId];
+  if (opts.id) { where.push('id = ?'); args.push(opts.id); }    // one product, for its own page (the same visibility rules apply)
   // a retailer given categories sees (and so can price and order) only products of those; others see everything
   const scopeIds = opts.retailerId ? await allowedCategoryIds(pool, opts.retailerId, distributorId) : null;
   const scope = categoryClause(scopeIds);

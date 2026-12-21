@@ -18,7 +18,7 @@ export const publicRouter = Router();
 publicRouter.get('/products', asyncHandler(async (req, res) => {
   if (process.env.PUBLIC_CATALOG === 'off') { res.status(404).json({ error: { code: 'NOT_FOUND', message: 'Not found' } }); return; }
   const qs = z.object({
-    q: z.string().trim().max(100).optional(), category: z.string().trim().max(80).optional(),
+    q: z.string().trim().max(100).optional(), category: z.string().trim().max(80).optional(), id: z.coerce.number().int().positive().optional(),
     limit: z.coerce.number().int().min(1).max(120).default(60), offset: z.coerce.number().int().min(0).default(0),
   }).parse(req.query);
 
@@ -28,7 +28,7 @@ publicRouter.get('/products', asyncHandler(async (req, res) => {
 
   const all: any[] = []; const categories = new Set<string>();
   for (const s of sellers) {
-    const r = await storefrontProducts(s.id, { q: qs.q, category: qs.category, limit: 200 });
+    const r = await storefrontProducts(s.id, { q: qs.q, category: qs.category, id: qs.id, limit: 200 });
     r.categories.forEach((c: string) => categories.add(c));
     for (const p of r.products as any[]) {
       all.push({ ...p, stock_qty: Math.min(Number(p.stock_qty ?? 0), 11), available_qty: Math.min(Number(p.available_qty ?? p.stock_qty ?? 0), 11), distributor_name: s.business_name, distributor_city: s.city });

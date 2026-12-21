@@ -10,6 +10,7 @@
     "migrate": "tsx scripts/migrate.ts",
     "schema:export": "tsx scripts/export-schema.ts",
     "create-admin": "tsx scripts/create-admin.ts",
+    "mail-test": "tsx scripts/mail-test.ts",
     "typecheck": "tsc --noEmit -p .",
     "test": "vitest run"
   },
