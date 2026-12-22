@@ -5,7 +5,7 @@ import bcrypt from 'bcryptjs';
 import { z } from 'zod';
 import { exec, pool, q, q1, withTx } from '../../db/pool';
 import { authenticate, invalidateUser } from '../../middleware/auth';
-import { createOtp, mailCode } from '../auth/auth.routes';
+import { consumeOtp, createOtp, mailCode } from '../auth/auth.routes';
 import { env } from '../../config/env';
 import { audit } from '../../utils/audit';
 import { AppError, asyncHandler } from '../../utils/errors';
@@ -18,8 +18,8 @@ accountRouter.use(authenticate);
 
 // Who am I: used by the app to show email status and role.
 accountRouter.get('/', asyncHandler(async (req, res) => {
-  const u = await q1<any>(pool, 'SELECT id, role, name, phone, email, email_verified_at, totp_enabled_at, created_at FROM users WHERE id = ?', [req.auth!.userId]);
-  res.json({ id: u.id, role: u.role, name: u.name, phone: u.phone, email: u.email, email_verified: !!u.email_verified_at, ...((u.role === 'admin' || u.role === 'company_employee') && { two_factor: !!u.totp_enabled_at }), created_at: u.created_at });
+  const u = await q1<any>(pool, 'SELECT id, role, name, phone, email, email_verified_at, totp_enabled_at, email_2fa_at, created_at FROM users WHERE id = ?', [req.auth!.userId]);
+  res.json({ id: u.id, role: u.role, name: u.name, phone: u.phone, email: u.email, email_verified: !!u.email_verified_at, email_2fa: !!u.email_2fa_at || u.role === 'admin' || u.role === 'company_employee', email_2fa_locked: u.role === 'admin' || u.role === 'company_employee', ...((u.role === 'admin' || u.role === 'company_employee') && { two_factor: !!u.totp_enabled_at }), created_at: u.created_at });
 }));
 
 // Everything we hold about the signed-in user (privacy / data-portability request).
@@ -113,6 +113,35 @@ accountRouter.delete('/', asyncHandler(async (req, res) => {
   invalidateUser(a.userId);
   await audit(a.userId, 'account.delete', 'user', a.userId);
   res.status(204).end();
+}));
+
+// ---- Sign-in code by email, switched on or off by the person (admin and company staff always have it).
+// Two steps, so a wrong or mistyped address can never lock someone out: ask for a code (password needed), then send the code back with the choice.
+const twoFactorIdentifier = (id: number) => `2fa:${id}`;
+const isStaff = (role: string) => role === 'admin' || role === 'company_employee';
+accountRouter.post('/2fa/code', asyncHandler(async (req, res) => {
+  const { password } = z.object({ password: z.string().min(1).max(100) }).parse(req.body);
+  const id = req.auth!.userId;
+  const u = await q1<any>(pool, 'SELECT id, role, email, email_verified_at, password_hash FROM users WHERE id = ?', [id]);
+  if (!u || !(await bcrypt.compare(password, u.password_hash))) { await audit(id, 'auth.2fa_change_failed', 'user', id); throw new AppError(401, 'BAD_CREDENTIALS', 'Wrong password'); }
+  if (isStaff(u.role)) throw new AppError(409, 'ALWAYS_ON', 'Sign-in codes are always on for this account');
+  if (!u.email || !u.email_verified_at) throw new AppError(409, 'EMAIL_NOT_VERIFIED', 'Add and verify your email address first. Sign-in codes are sent there.');
+  const delivered = await mailCode(u.email, await createOtp(pool, twoFactorIdentifier(id), 'login'), 'login', id);
+  if (!delivered && !env.testOtp) throw new AppError(503, 'EMAIL_FAILED', 'Could not email the code. Try again shortly.');
+  res.status(202).json({ sent: true });
+}));
+accountRouter.put('/2fa', asyncHandler(async (req, res) => {
+  const b = z.object({ enabled: z.boolean(), password: z.string().min(1).max(100), code: z.string().regex(/^\d{6}$/) }).parse(req.body);
+  const id = req.auth!.userId;
+  const u = await q1<any>(pool, 'SELECT id, role, email, email_verified_at, password_hash FROM users WHERE id = ?', [id]);
+  if (!u || !(await bcrypt.compare(b.password, u.password_hash))) { await audit(id, 'auth.2fa_change_failed', 'user', id); throw new AppError(401, 'BAD_CREDENTIALS', 'Wrong password'); }
+  if (isStaff(u.role)) throw new AppError(409, 'ALWAYS_ON', 'Sign-in codes are always on for this account');
+  if (b.enabled && (!u.email || !u.email_verified_at)) throw new AppError(409, 'EMAIL_NOT_VERIFIED', 'Add and verify your email address first');
+  if (!(env.testOtp && b.code === env.testOtp)) await consumeOtp(twoFactorIdentifier(id), 'login', b.code);
+  await exec(pool, b.enabled ? 'UPDATE users SET email_2fa_at = UTC_TIMESTAMP() WHERE id = ?' : 'UPDATE users SET email_2fa_at = NULL WHERE id = ?', [id]);
+  await audit(id, b.enabled ? 'auth.email_2fa_enabled' : 'auth.email_2fa_disabled', 'user', id);
+  invalidateUser(id);
+  res.json({ email_2fa: b.enabled });
 }));
 
 // Change the password while signed in. Needs the current one; every other device is signed out (the one that sends its refresh token stays).

@@ -69,7 +69,7 @@ export async function createOtp(c: Conn, identifier: string, purpose: OtpPurpose
 }
 
 /** Check and consume a code (single use, 5 attempts). Returns silently on success, throws BAD_OTP otherwise. */
-async function consumeOtp(identifier: string, purpose: OtpPurpose, code: string) {
+export async function consumeOtp(identifier: string, purpose: OtpPurpose, code: string) {
   const bad = () => new AppError(401, 'BAD_OTP', 'Invalid or expired code');
   const o = await q1<any>(pool, 'SELECT * FROM otps WHERE identifier = ? AND purpose = ? AND consumed_at IS NULL ORDER BY id DESC LIMIT 1', [identifier, purpose]);
   if (!o || new Date(o.expires_at).getTime() < Date.now() || o.attempts >= 5) throw bad();
@@ -149,13 +149,15 @@ async function requireSecondFactor(u: any, code?: string, viaEmailCode = false) 
 }
 
 /**
- * Temporary stand-in for the authenticator app: admin and company-employee sign-ins need a code emailed to the account.
+ * Temporary stand-in for the authenticator app: admin and company-employee sign-ins (and anyone who switched it on) need a code emailed to the account.
  * First attempt (no code) emails one and answers TOTP_REQUIRED, so existing clients just show their code box; the retry carries the code.
  * Signing in with an emailed code (/otp/verify) already proved the inbox, so that path needs nothing more.
  */
 async function requireEmailSecondFactor(u: any, code?: string, viaEmailCode = false) {
-  if (viaEmailCode || (u.role !== 'admin' && u.role !== 'company_employee')) return;
+  const staff = u.role === 'admin' || u.role === 'company_employee';
+  if (viaEmailCode || (!staff && !u.email_2fa_at)) return;       // everyone else has it only if they switched it on (Account & security)
   if (!u.email) {
+    if (!staff) return;       // cannot happen normally (switching it on needs a verified email); never lock someone out over it
     if (env.adminRequires2fa) throw new AppError(403, 'NO_EMAIL', 'Add an email address to this account to receive sign-in codes');
     return;
   }
