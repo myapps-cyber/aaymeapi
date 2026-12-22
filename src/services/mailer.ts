@@ -66,9 +66,9 @@ export function otpEmail(to: string, code: string, minutes: number, purpose: 'lo
     to,
     subject: `Your AAYME verification code: ${code}`,
     text: `Use this code to ${what}: ${code}\n\nIt is valid for ${minutes} minutes and can be used once.\nIf you did not ask for it, you can ignore this email; nobody can sign in without the code.`,
-    html: `<div style="font-family:Arial,sans-serif;color:#0B1F3A"><h2 style="margin:0 0 8px">AAYME</h2>
+    html: `<div style="font-family:Arial,sans-serif;color:#0A0D17"><img src="https://aayme.com/logo-wordmark.png" alt="AAYME" width="140" style="display:block;margin:0 0 12px;height:auto">
       <p>Use this code to ${what}:</p>
-      <p style="font-size:32px;letter-spacing:6px;font-weight:700;margin:12px 0">${code}</p>
+      <p style="font-size:32px;letter-spacing:6px;font-weight:700;margin:12px 0;color:#E3120F">${code}</p>
       <p style="color:#6B7788;font-size:13px">Valid for ${minutes} minutes and works once. If you did not ask for it, ignore this email.</p></div>`,
   };
 }

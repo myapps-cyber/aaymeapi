@@ -17,13 +17,15 @@ const UPDATED = '2026-12-16';
 
 const page = (title: string, body: string) => `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>${esc(title)} · ${company()}</title>
+<link rel="icon" type="image/png" href="/admin-console/favicon.png">
 <style>
-  body{margin:0;background:#070720;color:#F4F5FF;font:16px/1.6 system-ui,-apple-system,Segoe UI,Roboto,sans-serif}
+  body{margin:0;background:#fff;color:#0A0D17;font:16px/1.6 system-ui,-apple-system,Segoe UI,Roboto,sans-serif}
+  .top{background:#0A0D17;padding:14px 20px}.top img{height:30px;width:auto;display:block;margin:0 auto;max-width:760px}
   main{max-width:760px;margin:0 auto;padding:32px 20px 64px}
-  h1{font-size:30px;margin:0 0 4px}h2{font-size:19px;margin:30px 0 6px;color:#1EC8FF}
-  p,li{color:#D6D8F5}a{color:#1EC8FF}small{color:#9A9DCB}
-  table{border-collapse:collapse;width:100%;margin:8px 0}td,th{border:1px solid #262963;padding:8px 10px;text-align:left;vertical-align:top;font-size:15px}th{background:#0F1030}
-</style></head><body><main>${body}</main></body></html>`;
+  h1{font-size:30px;margin:0 0 4px}h2{font-size:19px;margin:30px 0 6px;color:#E3120F}
+  p,li{color:#2b2f3a}a{color:#c40e0b}small{color:#5b6070}
+  table{border-collapse:collapse;width:100%;margin:8px 0}td,th{border:1px solid #dfe3ea;padding:8px 10px;text-align:left;vertical-align:top;font-size:15px}th{background:#f4f5f8}
+</style></head><body><div class="top"><a href="https://aayme.com"><img src="/admin-console/logo-wordmark-white.png" alt="AAYME"></a></div><main>${body}</main></body></html>`;
 
 legalRouter.get('/privacy', (_req, res) => {
   res.type('html').send(page('Privacy Policy', `

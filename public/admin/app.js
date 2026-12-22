@@ -52,7 +52,7 @@ function loginView() {
   };
   [phone, pw, code].forEach((i) => i.addEventListener('keydown', (e) => e.key === 'Enter' && go()));
   return el('form', { class: 'login', onsubmit: (e) => e.preventDefault() },
-    el('h2', {}, 'AAYME Admin'), phone, pw, code, err, el('button', { class: 'primary', type: 'button', onclick: go }, 'Sign in'));
+    el('img', { src: 'logo-wordmark.png', alt: 'AAYME', style: 'height:34px;width:auto;align-self:flex-start' }), el('h2', {}, 'Admin sign in'), phone, pw, code, err, el('button', { class: 'primary', type: 'button', onclick: go }, 'Sign in'));
 }
 
 // ---------- shared pieces ----------
@@ -255,7 +255,7 @@ function render() {
   const app = $('#app');
   if (!access) return app.replaceChildren(loginView());
   app.replaceChildren(
-    el('header', {}, el('h1', {}, 'AAYME Admin'), el('span', {}, me?.name || ''),
+    el('header', {}, el('h1', {}, el('img', { src: 'logo-wordmark-white.png', alt: 'AAYME' }), 'Admin'), el('span', {}, me?.name || ''),
       el('button', { onclick: async () => { try { await api('/auth/logout', { method: 'POST' }); } catch (e) { /* signing out anyway */ } signOut(); } }, 'Sign out')),
     el('nav', { role: 'tablist' }, TABS.map((t) => el('button', { role: 'tab', 'aria-selected': t === tab ? 'true' : 'false', onclick: () => { tab = t; render(); } }, t))),
     el('main', {}, el('div', { class: 'panel', id: 'panel' })));

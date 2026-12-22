@@ -55,7 +55,8 @@ export function createApp() {
   app.use(compression());
   app.use(metricsMiddleware);
   // behind Vercel's proxy the client IP is in X-Forwarded-For; without this every user shares one rate-limit bucket
-  const trustProxy = process.env.TRUST_PROXY ?? (process.env.VERCEL ? '1' : '');
+  // In production the API always sits behind the host's proxy (Hostinger, Vercel, nginx): without this every visitor looks like the proxy and shares ONE rate-limit and lock-out counter. Set TRUST_PROXY=0 to turn it off.
+  const trustProxy = process.env.TRUST_PROXY ?? (process.env.VERCEL || env.isProd ? '1' : '');
   if (trustProxy) app.set('trust proxy', Number(trustProxy));
   // Production: only the listed origins may call the API from a browser (native apps send no Origin and are unaffected). Unset = no cross-origin access.
   // Unset in production = the AAYME website itself (aayme.com and www), so a missing variable cannot take the website offline.
