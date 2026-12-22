@@ -569,3 +569,23 @@ describe('advertisement banners', () => {
     expect((await live()).map((x: any) => x.title)).toEqual(['Diwali']);
   });
 });
+
+describe('distributor photos reach the retailer’s copy', () => {
+  const PNG = Buffer.from('89504e470d0a1a0a0000000d49484452000000010000000108060000001f15c4890000000a49444154789c6300010000050001', 'hex');
+  it('a copy made before the distributor had a photo gets the cover later, and keeps its own photos once it has them', async () => {
+    const a = await admin(); const d = await distributor(); const r = await liveRetailer(a, d);
+    const dp = (await request(app).post('/api/v1/catalog').set(auth(d.token)).send({ name: 'Soap', price: '40', gst_rate_bps: 500, stock_qty: 10 }).expect(201)).body;
+    await request(app).post('/api/v1/store/products/import').set(auth(r.token)).send({ distributor_id: d.id, product_ids: [dp.id], markup_percent: 10, stock_qty: 3 }).expect(201);
+    const copy = async () => (await request(app).get('/api/v1/store/products').set(auth(r.token))).body.products.find((x: any) => x.name === 'Soap');
+    expect((await copy()).image_url).toBeNull();
+    await request(app).post(`/api/v1/catalog/${dp.id}/images`).set(auth(d.token)).set('Content-Type', 'image/png').send(PNG).expect(201);
+    const url = (await copy()).image_url as string;
+    expect(url).toMatch(/^\/api\/v1\/media\//);
+    // the retailer adds their own photo: it wins, and a later change by the distributor leaves it alone
+    const id = (await copy()).id;
+    await request(app).post(`/api/v1/store/products/${id}/images`).set(auth(r.token)).set('Content-Type', 'image/png').send(PNG).expect(201);
+    const own = (await copy()).image_url;
+    await request(app).post(`/api/v1/catalog/${dp.id}/images`).set(auth(d.token)).set('Content-Type', 'image/png').send(PNG).expect(201);
+    expect((await copy()).image_url).toBe(own);
+  });
+});

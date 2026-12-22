@@ -40,6 +40,12 @@ function parseJson<T>(v: unknown, fallback: T): T {
 }
 export const imageUrl = (key: string) => `/api/v1/media/${key}`;
 
+/** A retailer's store copy of this product shows the distributor's cover photo until the retailer adds photos of their own. Called whenever the photos change. */
+async function syncStoreCopies(productId: number) {
+  const first = await q1<any>(pool, 'SELECT file_key FROM product_images WHERE product_id = ? ORDER BY position, id LIMIT 1', [productId]);
+  await exec(pool, 'UPDATE store_products sp SET sp.image_url = ? WHERE sp.source_product_id = ? AND NOT EXISTS (SELECT 1 FROM store_product_images si WHERE si.product_id = sp.id)', [first ? imageUrl(first.file_key) : null, productId]);
+}
+
 export function presentProduct(p: any, tiers: { min_qty: number; price_paise: number }[] = [], images: { id: number; file_key: string }[] = []) {
   const price = Number(p.price_paise);
   const mrp = p.mrp_paise == null ? null : Number(p.mrp_paise);
@@ -571,6 +577,7 @@ catalogRouter.post('/:id/images', ...writer, rawImage, asyncHandler(async (req, 
   const key = crypto.randomBytes(20).toString('hex');
   await storage.put(`${key}.${EXT[mime]}`, req.body, mime);
   await exec(pool, 'INSERT INTO product_images (product_id, distributor_id, file_key, mime, bytes, position) VALUES (?,?,?,?,?,?)', [id, d, key, mime, req.body.length, Number(n)]);
+  await syncStoreCopies(id);
   res.status(201).json({ images: await imagesOf(id) });
 }));
 
@@ -592,6 +599,7 @@ catalogRouter.post('/:id/images/import', ...writer, asyncHandler(async (req, res
   const key = crypto.randomBytes(20).toString('hex');
   await storage.put(`${key}.${EXT[mime]}`, bytes, mime);
   await exec(pool, 'INSERT INTO product_images (product_id, distributor_id, file_key, mime, bytes, position) VALUES (?,?,?,?,?,?)', [id, d, key, mime, bytes.length, Number(n)]);
+  await syncStoreCopies(id);
   res.status(201).json({ images: await imagesOf(id) });
 }));
 
@@ -600,6 +608,7 @@ catalogRouter.delete('/:id/images/:imageId', ...writer, asyncHandler(async (req,
   if (!img) throw notFound('Photo');
   await exec(pool, 'DELETE FROM product_images WHERE id = ?', [img.id]);
   await storage.remove(`${img.file_key}.${EXT[img.mime as keyof typeof EXT]}`);
+  await syncStoreCopies(id);
   res.json({ images: await imagesOf(id) });
 }));
 
@@ -609,6 +618,7 @@ catalogRouter.post('/:id/images/:imageId/cover', ...writer, asyncHandler(async (
   const img = await q1<any>(pool, 'SELECT id FROM product_images WHERE id = ? AND product_id = ? AND distributor_id = ?', [idParam(req, 'imageId'), id, req.auth!.userId]);
   if (!img) throw notFound('Photo');
   await exec(pool, 'UPDATE product_images SET position = IF(id = ?, -1, position + 1) WHERE product_id = ?', [img.id, id]);
+  await syncStoreCopies(id);
   res.json({ images: await imagesOf(id) });
 }));
 
@@ -812,6 +822,7 @@ catalogRouter.post('/import/rows', ...writer, asyncHandler(async (req, res) => {
         await storage.put(`${key}.${EXT[img.mime]}`, img.bytes, img.mime);
         await exec(pool, 'INSERT INTO product_images (product_id, distributor_id, file_key, mime, bytes, position) VALUES (?,?,?,?,?,?)', [pid, d, key, img.mime, img.bytes.length, position++]);
         photosAdded++;
+        await syncStoreCopies(pid);
       } catch (e: any) {
         errors.push({ row: j.n, message: `photo ${link.length > 60 ? link.slice(0, 57) + '...' : link}: ${e instanceof RemoteImageError ? e.message : 'the picture could not be saved'} (the product itself was saved)` });
       }
