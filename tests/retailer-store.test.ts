@@ -589,3 +589,19 @@ describe('distributor photos reach the retailer’s copy', () => {
     expect((await copy()).image_url).toBe(own);
   });
 });
+
+describe('free testing period', () => {
+  it('shows a store without a plan only while FREE_ONBOARDING is on', async () => {
+    const a = await admin(); const d = await distributor(); const r = await liveRetailer(a, d, false);   // no plan bought
+    const name = 'Free-mode soap ' + ++n;
+    await request(app).post('/api/v1/store/products').set(auth(r.token)).send({ name, price: '50', unit: 'pcs', stock_qty: 5 }).expect(201);
+    const seen = async () => (await request(app).get('/api/v1/browse/products').query({ q: name })).body.products.some((x: any) => x.name === name);
+    try {
+      process.env.FREE_ONBOARDING = '0';
+      expect(await seen()).toBe(false);
+      process.env.FREE_ONBOARDING = '1';
+      expect(await seen()).toBe(true);
+    } finally { process.env.FREE_ONBOARDING = '0'; }
+    expect(await seen()).toBe(false);
+  });
+});

@@ -1,6 +1,7 @@
 import crypto from 'crypto';
 import { Conn, exec, pool, q1 } from '../../db/pool';
 import { fromPaise } from '../../utils/money';
+import { env } from '../../config/env';
 import { planActive } from '../subretail/relations';
 
 export const PLAY_STORE_URL = process.env.PLAY_STORE_URL ?? 'https://play.google.com/store/apps/details?id=com.aayme.b2b';
@@ -35,9 +36,10 @@ export async function ensureStore(c: Conn, retailerId: number) {
   return s;
 }
 
-/** A store is live while its retailer's AAYME plan is on (their own, or for a Sub Retailer their Main Retailer's) and they have not switched it off. */
+/** A store is live while its retailer's AAYME plan is on (their own, or for a Sub Retailer their Main Retailer's) and they have not switched it off. During the free testing period (FREE_ONBOARDING) the plan is not needed. */
 export async function storeLive(c: Conn, store: { retailer_id: number; is_active: number }): Promise<boolean> {
   if (!store.is_active) return false;
+  if (env.freeOnboarding) return true;      // testing period (FREE_ONBOARDING): no plan is needed for a store to be live. Plans count again once it is switched off.
   return planActive(c, store.retailer_id);
 }
 

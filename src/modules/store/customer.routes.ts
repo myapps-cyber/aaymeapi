@@ -3,6 +3,7 @@ import { hashPassword } from '../../utils/password';
 import { Router } from 'express';
 import { z } from 'zod';
 import { exec, pool, q, q1, withTx } from '../../db/pool';
+import { env } from '../../config/env';
 import { authenticate, requireRole } from '../../middleware/auth';
 import { notifyUsers } from '../../services/notify';
 import { AppError, asyncHandler, notFound } from '../../utils/errors';
@@ -89,7 +90,7 @@ const coords = z.object({ lat: z.coerce.number().min(-90).max(90).optional(), ln
 
 /** Live stores (active subscription, switched on), each with its distance from the customer when both places are known. */
 async function liveStores(where: Where, opts: { q?: string; category?: string; limit?: number } = {}) {
-  const args: unknown[] = []; const cond: string[] = ['s.is_active = 1', `(EXISTS (SELECT 1 FROM retailer_subscriptions rs WHERE rs.retailer_id = s.retailer_id AND rs.status = 'active' AND rs.ends_at > UTC_TIMESTAMP())
+  const args: unknown[] = []; const cond: string[] = ['s.is_active = 1', `(${env.freeOnboarding ? '1 = 1' : '1 = 0'} OR EXISTS (SELECT 1 FROM retailer_subscriptions rs WHERE rs.retailer_id = s.retailer_id AND rs.status = 'active' AND rs.ends_at > UTC_TIMESTAMP())
     OR EXISTS (SELECT 1 FROM retailer_relationships rr JOIN retailer_subscriptions ps ON ps.retailer_id = rr.parent_retailer_id AND ps.status = 'active' AND ps.ends_at > UTC_TIMESTAMP() WHERE rr.child_retailer_id = s.retailer_id))`];   // a Sub Retailer is live on its Main Retailer's plan (same rule as planActive)
   if (opts.q) { cond.push('(s.name LIKE ? OR s.address LIKE ? OR EXISTS (SELECT 1 FROM store_products p WHERE p.retailer_id = s.retailer_id AND p.deleted_at IS NULL AND p.is_active = 1 AND (p.name LIKE ? OR p.brand LIKE ?)))'); const l = `%${opts.q}%`; args.push(l, l, l, l); }
   if (opts.category) { cond.push('EXISTS (SELECT 1 FROM store_products p WHERE p.retailer_id = s.retailer_id AND p.deleted_at IS NULL AND p.is_active = 1 AND p.category = ?)'); args.push(opts.category); }
