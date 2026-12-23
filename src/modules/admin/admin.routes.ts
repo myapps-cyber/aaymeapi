@@ -3,7 +3,7 @@ import { hashPassword } from '../../utils/password';
 import { Router } from 'express';
 import { z } from 'zod';
 import { exec, pool, q, q1 } from '../../db/pool';
-import { authenticate, invalidateUser, requireRole, requireTwoFactor } from '../../middleware/auth';
+import { authenticate, invalidateAllUsers, invalidateUser, requireRole, requireTwoFactor } from '../../middleware/auth';
 import { audit } from '../../utils/audit';
 import { AppError, asyncHandler } from '../../utils/errors';
 import { idParam } from '../../utils/http';
@@ -174,8 +174,12 @@ adminRouter.post('/users/:id/status', asyncHandler(async (req, res) => {
   if (!u) throw new AppError(404, 'NOT_FOUND', 'User not found');
   if (u.role === 'admin') throw new AppError(403, 'FORBIDDEN', 'Admin accounts are managed outside the console');
   await exec(pool, 'UPDATE users SET is_active = ? WHERE id = ?', [is_active ? 1 : 0, id]);
-  if (!is_active) await exec(pool, 'UPDATE refresh_tokens SET revoked_at = UTC_TIMESTAMP() WHERE user_id = ? AND revoked_at IS NULL', [id]);
-  invalidateUser(id);
+  if (!is_active) {
+    await exec(pool, 'UPDATE refresh_tokens SET revoked_at = UTC_TIMESTAMP() WHERE user_id = ? AND revoked_at IS NULL', [id]);
+    // a suspended distributor takes its employees' sessions with it
+    if (u.role === 'distributor') await exec(pool, 'UPDATE refresh_tokens SET revoked_at = UTC_TIMESTAMP() WHERE revoked_at IS NULL AND user_id IN (SELECT id FROM users WHERE owner_distributor_id = ?)', [id]);
+  }
+  invalidateUser(id); invalidateAllUsers();
   await audit(req.auth!.userId, is_active ? 'admin.user_restored' : 'admin.user_suspended', 'user', id, { reason });
   res.json({ id, is_active });
 }));

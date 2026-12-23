@@ -1,7 +1,7 @@
 import { Request, Router } from 'express';
 import { z } from 'zod';
 import { exec, pool, q, q1, withTx } from '../../db/pool';
-import { authenticate, invalidateUser, requireRole, requireTwoFactor } from '../../middleware/auth';
+import { authenticate, invalidateAllUsers, invalidateUser, requireRole, requireTwoFactor } from '../../middleware/auth';
 import { notifyUsers } from '../../services/notify';
 import { audit } from '../../utils/audit';
 import { asyncHandler, forbidden, notFound } from '../../utils/errors';
@@ -78,8 +78,11 @@ staffRouter.put('/distributors/:id', requireStaffAction('manage_distributors'), 
   });
   if (b.is_active !== undefined) {
     await exec(pool, 'UPDATE users SET is_active = ? WHERE id = ?', [b.is_active ? 1 : 0, id]);
-    if (!b.is_active) await exec(pool, 'UPDATE refresh_tokens SET revoked_at = UTC_TIMESTAMP() WHERE user_id = ? AND revoked_at IS NULL', [id]);
-    invalidateUser(id);
+    if (!b.is_active) {
+      await exec(pool, 'UPDATE refresh_tokens SET revoked_at = UTC_TIMESTAMP() WHERE user_id = ? AND revoked_at IS NULL', [id]);
+      await exec(pool, 'UPDATE refresh_tokens SET revoked_at = UTC_TIMESTAMP() WHERE revoked_at IS NULL AND user_id IN (SELECT id FROM users WHERE owner_distributor_id = ?)', [id]);   // its employees too
+    }
+    invalidateUser(id); invalidateAllUsers();
   }
   await audit(me, 'staff.distributor_update', 'user', id, b);
   res.json({ ...(await listDistributors('u.id = ?', [id]))[0], categories: await categoryNames(pool, await distributorCategoryIds(pool, id)) });

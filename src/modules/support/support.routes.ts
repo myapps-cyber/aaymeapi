@@ -406,5 +406,6 @@ supportRouter.get('/tickets/:id/attachments/:aid', authenticate, asyncHandler(as
   res.setHeader('Content-Disposition', `${f.mime === 'application/pdf' ? 'attachment' : 'inline'}; filename="${String(f.file_name).replace(/[^\w.\- ]/g, '_')}"`);
   res.setHeader('Cache-Control', 'private, no-store');
   res.setHeader('X-Content-Type-Options', 'nosniff');
+  res.setHeader('Content-Security-Policy', "default-src 'none'; img-src 'self' data:; style-src 'unsafe-inline'; sandbox");
   res.send(bytes);
 }));

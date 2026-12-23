@@ -36,12 +36,16 @@ export function verifyAccessToken(token: string): AuthCtx & { exp?: number } {
 const ACTIVE_TTL_MS = 30_000;
 const activeCache = new Map<number, { ok: boolean; until: number }>();
 export const invalidateUser = (userId: number) => { activeCache.delete(userId); };
+/** After suspending or restoring a distributor: its employees' answers are cached too, so forget them all (cheap, refilled on demand). */
+export const invalidateAllUsers = () => { activeCache.clear(); };
 
 export async function isUserActive(userId: number): Promise<boolean> {
   const hit = activeCache.get(userId);
   if (hit && hit.until > Date.now()) return hit.ok;
-  const row = await q1<{ is_active: number }>(pool, 'SELECT is_active FROM users WHERE id = ?', [userId]);
-  const ok = !!row && !!row.is_active;
+  // a distributor's employee works only while the distributor's own account is active too
+  const row = await q1<{ is_active: number; owner_active: number | null }>(pool,
+    'SELECT u.is_active, o.is_active AS owner_active FROM users u LEFT JOIN users o ON o.id = u.owner_distributor_id WHERE u.id = ?', [userId]);
+  const ok = !!row && !!row.is_active && (row.owner_active == null || !!row.owner_active);
   activeCache.set(userId, { ok, until: Date.now() + ACTIVE_TTL_MS });
   return ok;
 }

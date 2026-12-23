@@ -234,6 +234,9 @@ authRouter.post('/logout', authenticate, asyncHandler(async (req, res) => {
   res.status(204).end();
 }));
 
+/** Admin and company employee accounts: the most powerful ones, so a code by itself is never enough to sign in or to reset the password. */
+const isStaffRole = (role: string) => role === 'admin' || role === 'company_employee';
+
 // ---------- OTP sign-in / password reset (code goes by SMS to the account's mobile and by email to its address) ----------
 // The person identifies themselves by email or phone.
 const identifierSchema = z.string().trim().min(5).max(190).transform((s) => (s.includes('@') ? s.toLowerCase() : s));
@@ -246,7 +249,8 @@ authRouter.post('/otp/request', asyncHandler(async (req, res) => {
   // The one code goes by SMS to the account's mobile and by email to its address, whichever it has; either works.
   const user = await findByIdentifier(b.identifier);
   const code = await createOtp(pool, b.identifier, b.purpose);
-  const [bySms, byMail] = user ? await Promise.all([
+  // Admin and company staff use password + emailed code, never a code alone: nothing is sent (same answer, so nothing is revealed)
+  const [bySms, byMail] = user && !isStaffRole(user.role) ? await Promise.all([
     user.phone ? smsCode(user.phone, code, user.id) : false,
     user.email ? mailCode(user.email, code, b.purpose, user.id) : false,
   ]) : [false, false];
@@ -258,6 +262,7 @@ authRouter.post('/otp/verify', asyncHandler(async (req, res) => {
   const b = z.object({ identifier: identifierSchema, purpose: z.enum(['login', 'reset']), code: z.string().regex(/^\d{6}$/), new_password: z.string().min(8).max(100).optional(), totp: z.string().regex(/^\d{6}$/).optional() }).parse(req.body);
   if (b.purpose === 'reset' && !b.new_password) throw new AppError(400, 'VALIDATION', 'new_password required');
   const u = await findByIdentifier(b.identifier);
+  if (u && isStaffRole(u.role)) throw new AppError(403, 'STAFF_USE_PASSWORD', 'Admin and company accounts sign in with the password and an emailed code. To reset a password, ask the administrator.');
   // TEMPORARY test aid: the fixed TEST_OTP signs in the listed test accounts without an email (sign-in only, never password reset).
   const testBypass = !!env.testOtp && b.purpose === 'login' && b.code === env.testOtp && !!u
     && [b.identifier, u.email, u.phone].some((x) => x && env.testOtpAccounts.includes(String(x).toLowerCase()));
