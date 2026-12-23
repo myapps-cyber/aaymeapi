@@ -1,6 +1,7 @@
 import { NEAR_METRES } from '../field/field.routes';
 import { hashPassword } from '../../utils/password';
 import { Router } from 'express';
+import { newPassword } from '../../utils/passwordPolicy';
 import { z } from 'zod';
 import { exec, pool, q, q1 } from '../../db/pool';
 import { authenticate, invalidateAllUsers, invalidateUser, requireRole, requireTwoFactor } from '../../middleware/auth';
@@ -215,7 +216,7 @@ adminRouter.put('/users/:id/profile', asyncHandler(async (req, res) => {
     address: z.string().trim().min(3).max(255).nullable().optional(),
     city: z.string().trim().min(2).max(100).nullable().optional(),
     pincode: z.string().regex(/^\d{6}$/, 'Pincode is 6 digits').optional(),
-    password: z.string().min(8).max(100).optional(), // a NEW password: existing ones are one-way hashes and can never be read back
+    password: newPassword.optional(), // a NEW password: existing ones are one-way hashes and can never be read back
   }).refine((v) => Object.keys(v).length > 0, 'Nothing to change').parse(req.body);
   const id = idParam(req);
   const cur = await q1<any>(pool, profileSelect, [id]);
@@ -343,7 +344,7 @@ adminRouter.get('/staff', asyncHandler(async (_req, res) => {
 
 adminRouter.post('/staff', asyncHandler(async (req, res) => {
   const b = z.object({
-    phone: z.string().regex(/^\d{10}$/, '10-digit phone'), name: z.string().trim().min(2).max(120), password: z.string().min(8).max(100),
+    phone: z.string().regex(/^\d{10}$/, '10-digit phone'), name: z.string().trim().min(2).max(120), password: newPassword,
     email: z.string().trim().toLowerCase().email().max(190).optional(),
     actions: z.array(z.string()).max(50).default([]), grantable: z.array(z.string()).max(50).default([]),
     role_id: z.number().int().positive().nullable().optional(),
@@ -370,7 +371,7 @@ adminRouter.put('/staff/:id', asyncHandler(async (req, res) => {
     name: z.string().trim().min(2).max(120).optional(), is_active: z.boolean().optional(),
     actions: z.array(z.string()).max(50).optional(), grantable: z.array(z.string()).max(50).optional(),
     role_id: z.number().int().positive().nullable().optional(),
-    password: z.string().min(8).max(100).optional(),
+    password: newPassword.optional(),
   }).refine((v) => Object.keys(v).length > 0, 'Nothing to change').parse(req.body);
   const id = idParam(req);
   const cur = await q1<any>(pool, `${STAFF_SELECT} WHERE u.id = ? AND u.role = 'company_employee'`, [id]);

@@ -40,14 +40,20 @@ export const otpauthUrl = (secret: string, account: string) =>
   `otpauth://totp/AAYME:${encodeURIComponent(account)}?secret=${secret}&issuer=AAYME&period=30&digits=6`;
 
 // The secret is stored encrypted (AES-256-GCM, key derived from JWT_SECRET) so a database leak alone does not expose it.
-const key = () => crypto.createHash('sha256').update(`totp:${env.jwtSecret}`).digest();
+const keyFor = (secret: string) => crypto.createHash('sha256').update(`totp:${secret}`).digest();
+const key = () => keyFor(env.jwtSecret);
 export function seal(plain: string): string {
   const iv = crypto.randomBytes(12); const c = crypto.createCipheriv('aes-256-gcm', key(), iv);
   const enc = Buffer.concat([c.update(plain, 'utf8'), c.final()]);
   return [iv, c.getAuthTag(), enc].map((b) => b.toString('base64')).join('.');
 }
-export function open(sealed: string): string {
+function openWith(k: Buffer, sealed: string): string {
   const [iv, tag, enc] = sealed.split('.').map((x) => Buffer.from(x, 'base64'));
-  const d = crypto.createDecipheriv('aes-256-gcm', key(), iv); d.setAuthTag(tag);
+  const d = crypto.createDecipheriv('aes-256-gcm', k, iv); d.setAuthTag(tag);
   return Buffer.concat([d.update(enc), d.final()]).toString('utf8');
+}
+/** Opens with the current secret; during a JWT_SECRET rotation also with the previous one, so enrolled authenticator apps keep working. */
+export function open(sealed: string): string {
+  try { return openWith(key(), sealed); }
+  catch (e) { if (env.jwtSecretPrevious) return openWith(keyFor(env.jwtSecretPrevious), sealed); throw e; }
 }

@@ -13,6 +13,8 @@ import { otpEmail, sendMail } from '../../services/mailer';
 import { sendOtpSms } from '../../services/sms';
 import { DEFAULT_PERMISSIONS } from '../distributors/subscription';
 import * as totp from '../../utils/totp';
+import { newPassword, weakPasswordReason } from '../../utils/passwordPolicy';
+import { allowKey } from '../../utils/keyLimit';
 
 export const authRouter = Router();
 
@@ -23,13 +25,13 @@ const gstin = z.string().trim().toUpperCase().regex(/^\d{2}[A-Z0-9]{13}$/, 'GSTI
 const registerSchema = z.discriminatedUnion('role', [
   z.object({
     role: z.literal('retailer'),
-    phone, email, name: z.string().min(2).max(120), password: z.string().min(8).max(100),
+    phone, email, name: z.string().min(2).max(120), password: newPassword,
     shop_name: z.string().min(2).max(190), pincode: z.string().regex(/^\d{6}$/), address: z.string().max(255).optional(),
     gst_no: gstin.optional(),
   }),
   z.object({
     role: z.literal('distributor'),
-    phone, email, name: z.string().min(2).max(120), password: z.string().min(8).max(100),
+    phone, email, name: z.string().min(2).max(120), password: newPassword,
     business_name: z.string().min(2).max(190), gst_no: gstin.optional(),
   }),
 ]);
@@ -97,6 +99,9 @@ export async function smsCode(phone: string, code: string, userId: number): Prom
 // ---------- register / login / refresh / logout ----------
 authRouter.post('/register', asyncHandler(async (req, res) => {
   const b = registerSchema.parse(req.body);
+  if (!allowKey(`register:${b.phone}`, 5, 3_600_000) || !allowKey(`register:${b.email}`, 5, 3_600_000)) throw new AppError(429, 'TOO_MANY_ATTEMPTS', 'Too many sign-up attempts for this phone or email. Try again later.');
+  const weak = weakPasswordReason(b.password, b.phone);
+  if (weak) throw new AppError(400, 'WEAK_PASSWORD', weak);
   const hash = await hashPassword(b.password);
   let id: number;
   try {
@@ -180,6 +185,8 @@ async function requireEmailSecondFactor(u: any, code?: string, viaEmailCode = fa
 
 authRouter.post('/login', asyncHandler(async (req, res) => {
   const b = z.object({ phone, password: z.string(), totp: z.string().regex(/^\d{6}$/).optional() }).parse(req.body);
+  // at most 40 sign-in attempts per phone number per 15 minutes from anywhere (the per-IP limit alone does not stop one account being hit from many addresses)
+  if (!allowKey(`login:${b.phone}`, 40, 15 * 60_000)) throw new AppError(429, 'TOO_MANY_ATTEMPTS', 'Too many sign-in attempts for this number. Try again in a few minutes, or sign in with an emailed code.');
   const u = await q1<any>(pool, 'SELECT * FROM users WHERE phone = ?', [b.phone]);
   if (u?.locked_until && new Date(u.locked_until).getTime() > Date.now()) {
     const mins = Math.ceil((new Date(u.locked_until).getTime() - Date.now()) / 60000);
@@ -259,7 +266,7 @@ authRouter.post('/otp/request', asyncHandler(async (req, res) => {
 }));
 
 authRouter.post('/otp/verify', asyncHandler(async (req, res) => {
-  const b = z.object({ identifier: identifierSchema, purpose: z.enum(['login', 'reset']), code: z.string().regex(/^\d{6}$/), new_password: z.string().min(8).max(100).optional(), totp: z.string().regex(/^\d{6}$/).optional() }).parse(req.body);
+  const b = z.object({ identifier: identifierSchema, purpose: z.enum(['login', 'reset']), code: z.string().regex(/^\d{6}$/), new_password: newPassword.optional(), totp: z.string().regex(/^\d{6}$/).optional() }).parse(req.body);
   if (b.purpose === 'reset' && !b.new_password) throw new AppError(400, 'VALIDATION', 'new_password required');
   const u = await findByIdentifier(b.identifier);
   if (u && isStaffRole(u.role)) throw new AppError(403, 'STAFF_USE_PASSWORD', 'Admin and company accounts sign in with the password and an emailed code. To reset a password, ask the administrator.');

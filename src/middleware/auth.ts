@@ -3,6 +3,7 @@ import jwt from 'jsonwebtoken';
 import { env } from '../config/env';
 import { pool, q1 } from '../db/pool';
 import { AppError, forbidden } from '../utils/errors';
+import { verifyJwt } from '../utils/jwtKeys';
 
 export type Role = 'admin' | 'distributor' | 'employee' | 'retailer' | 'company_employee' | 'customer';
 const ROLES: Role[] = ['admin', 'distributor', 'employee', 'retailer', 'company_employee', 'customer'];
@@ -26,7 +27,7 @@ export function signAccess(ctx: AuthCtx): string {
 
 /** Verify an access token and return its claims. Rejects other kinds of token (e.g. the signed invoice link). */
 export function verifyAccessToken(token: string): AuthCtx & { exp?: number } {
-  const p = jwt.verify(token, env.jwtSecret, { algorithms: ['HS256'] }) as any;
+  const p = verifyJwt(token);
   if (p.purpose || typeof p.userId !== 'number' || !ROLES.includes(p.role)) throw new Error('not an access token');
   return { userId: p.userId, role: p.role, distributorId: p.distributorId, exp: p.exp };
 }

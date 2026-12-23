@@ -8,12 +8,21 @@ const isProd = process.env.NODE_ENV === 'production';
  * Only a secret that starts with "dev-" is tolerated outside production, so local development stays easy.
  */
 function resolveJwtSecret(): string {
-  const s = process.env.JWT_SECRET ?? (isTest ? 'dev-test-secret-not-for-production' : '');
-  if (!s) throw new Error('JWT_SECRET is not set. Generate one, e.g. `node -e "console.log(require(\'crypto\').randomBytes(48).toString(\'hex\'))"`');
+  return checkSecret(process.env.JWT_SECRET ?? (isTest ? 'dev-test-secret-not-for-production' : ''), 'JWT_SECRET');
+}
+/** The old secret during a rotation (JWT_SECRET_PREVIOUS): same strength rules, and it must differ from the current one. */
+function resolvePreviousSecret(): string | null {
+  const s = process.env.JWT_SECRET_PREVIOUS;
+  if (!s) return null;
+  if (s === process.env.JWT_SECRET) throw new Error('JWT_SECRET_PREVIOUS must be the OLD secret: it is the same as JWT_SECRET');
+  return checkSecret(s, 'JWT_SECRET_PREVIOUS');
+}
+function checkSecret(s: string, name: string): string {
+  if (!s) throw new Error(`${name} is not set. Generate one, e.g. \`node -e "console.log(require('crypto').randomBytes(48).toString('hex'))"\``);
   if (isProd) {
-    if (s.length < 32 || s.startsWith('dev-') || s.startsWith('change-me')) throw new Error('JWT_SECRET must be a random string of at least 32 characters in production');
+    if (s.length < 32 || s.startsWith('dev-') || s.startsWith('change-me')) throw new Error(`${name} must be a random string of at least 32 characters in production`);
   } else if (!s.startsWith('dev-') && s.length < 32) {
-    throw new Error('JWT_SECRET is too weak. Use 32+ random characters (or a "dev-..." value for local development only).');
+    throw new Error(`${name} is too weak. Use 32+ random characters (or a "dev-..." value for local development only).`);
   }
   return s;
 }
@@ -50,6 +59,7 @@ export const env = {
     password: process.env.MIGRATE_DB_PASSWORD,
   },
   jwtSecret: resolveJwtSecret(),
+  jwtSecretPrevious: resolvePreviousSecret(),
   /** Admin accounts must have two-factor on to use admin endpoints. On by default in production; ADMIN_REQUIRE_2FA=0/1 overrides. */
   /** Second factor for admin/company-employee sign-in. 'email' (current, temporary) emails a code on every sign-in; 'totp' is the authenticator-app flow (kept, switched off for now). */
   twoFactorMethod: (process.env.TWO_FACTOR_METHOD === 'totp' ? 'totp' : 'email') as 'totp' | 'email',

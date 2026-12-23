@@ -9,6 +9,7 @@ import { notifyUsers } from '../../services/notify';
 import { AppError, asyncHandler, notFound } from '../../utils/errors';
 import { idParam } from '../../utils/http';
 import { toPaise } from '../../utils/money';
+import { newPassword, weakPasswordReason } from '../../utils/passwordPolicy';
 import { issueTokens } from '../auth/auth.routes';
 import { claimOwner, orderSnapshot, ownerOnSignup } from '../network/network.service';
 import { coinSnapshot } from '../subretail/coins.service';
@@ -37,9 +38,11 @@ const place = {
 /** Sign-up: details and location. `store_code` (from a store QR, or the Play Store install referrer) puts them in that store's customer list and pins it. */
 customerRouter.post('/register', asyncHandler(async (req, res) => {
   const b = z.object({
-    name: z.string().trim().min(2).max(120), phone, password: z.string().min(8).max(100), email: z.string().trim().toLowerCase().email().max(190).optional(),
+    name: z.string().trim().min(2).max(120), phone, password: newPassword, email: z.string().trim().toLowerCase().email().max(190).optional(),
     ...place, store_code: z.string().trim().max(300).optional(),
   }).parse(req.body);
+  const weak = weakPasswordReason(b.password, b.phone);
+  if (weak) throw new AppError(400, 'WEAK_PASSWORD', weak);
   const hash = await hashPassword(b.password);
   const code = b.store_code ? codeFromQr(b.store_code) : null;
   let id: number; let joined: any = null;

@@ -19,7 +19,9 @@ export const asyncHandler =
 
 export function errorHandler(err: unknown, req: Request, res: Response, _next: NextFunction) {
   if (err instanceof ZodError) {
-    return res.status(400).json({ error: { code: 'VALIDATION', message: 'Invalid request', details: err.flatten() } });
+    // a rule with its own plain-language message (for example a too-weak password) is shown as the message itself
+    const own = err.issues.find((i) => i.code === 'custom');
+    return res.status(400).json({ error: { code: 'VALIDATION', message: own?.message ?? 'Invalid request', details: err.flatten() } });
   }
   if (err instanceof AppError) {
     return res.status(err.status).json({ error: { code: err.code, message: err.message, details: err.details } });

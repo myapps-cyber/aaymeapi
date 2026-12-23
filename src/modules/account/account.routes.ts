@@ -7,6 +7,7 @@ import { exec, pool, q, q1, withTx } from '../../db/pool';
 import { authenticate, invalidateUser } from '../../middleware/auth';
 import { consumeOtp, createOtp, mailCode } from '../auth/auth.routes';
 import { env } from '../../config/env';
+import { newPassword } from '../../utils/passwordPolicy';
 import { audit } from '../../utils/audit';
 import { AppError, asyncHandler } from '../../utils/errors';
 
@@ -146,7 +147,7 @@ accountRouter.put('/2fa', asyncHandler(async (req, res) => {
 
 // Change the password while signed in. Needs the current one; every other device is signed out (the one that sends its refresh token stays).
 accountRouter.put('/password', asyncHandler(async (req, res) => {
-  const b = z.object({ current_password: z.string().min(1).max(100), new_password: z.string().min(8).max(100), refresh_token: z.string().min(10).optional() }).parse(req.body);
+  const b = z.object({ current_password: z.string().min(1).max(100), new_password: newPassword, refresh_token: z.string().min(10).optional() }).parse(req.body);
   const id = req.auth!.userId;
   const u = await q1<any>(pool, 'SELECT * FROM users WHERE id = ?', [id]);
   if (!u || !(await bcrypt.compare(b.current_password, u.password_hash))) {

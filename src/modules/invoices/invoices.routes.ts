@@ -6,6 +6,7 @@ import { authenticate } from '../../middleware/auth';
 import { AppError, asyncHandler, notFound } from '../../utils/errors';
 import { idParam } from '../../utils/http';
 import { fromPaise } from '../../utils/money';
+import { verifyJwt } from '../../utils/jwtKeys';
 
 export const invoiceRouter = Router();
 
@@ -28,7 +29,7 @@ invoiceRouter.get('/orders/:id/invoice-link', authenticate, asyncHandler(async (
 invoiceRouter.get('/orders/:id/invoice', asyncHandler(async (req, res) => {
   const id = idParam(req);
   try {
-    const p = jwt.verify(String(req.query.t ?? ''), env.jwtSecret, { algorithms: ['HS256'] }) as any;
+    const p = verifyJwt(String(req.query.t ?? ''));
     if (p.purpose !== 'invoice' || p.orderId !== id) throw new Error('scope');
   } catch {
     throw new AppError(401, 'UNAUTHENTICATED', 'Invoice link is invalid or expired');

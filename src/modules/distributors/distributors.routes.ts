@@ -1,4 +1,5 @@
 import { Router } from 'express';
+import { newPassword } from '../../utils/passwordPolicy';
 import { hashPassword } from '../../utils/password';
 import bcrypt from 'bcryptjs';
 import { z } from 'zod';
@@ -81,7 +82,7 @@ distributorRouter.get('/pincodes', requireRole('distributor', 'employee'), async
 
 distributorRouter.post('/employees', requireRole('distributor'), asyncHandler(async (req, res) => {
   const b = z.object({
-    phone: z.string().regex(/^\d{10}$/), name: z.string().min(2).max(120), password: z.string().min(8).max(100),
+    phone: z.string().regex(/^\d{10}$/), name: z.string().min(2).max(120), password: newPassword,
     email: z.string().trim().toLowerCase().email().max(190).optional(),
     kind: z.enum(['sales', 'delivery']).default('sales'),
   }).parse(req.body);
@@ -217,7 +218,7 @@ distributorRouter.get('/deliveries', requireRole('distributor'), asyncHandler(as
 // A distributor may place the retailer under one of their employees ("tree"); an employee's retailers sit under that employee.
 distributorRouter.post('/retailer-accounts', requireRole('distributor', 'employee'), asyncHandler(async (req, res) => {
   const b = z.object({
-    phone: z.string().regex(/^\d{10}$/, '10-digit phone'), name: z.string().trim().min(2).max(120), password: z.string().min(8).max(100),
+    phone: z.string().regex(/^\d{10}$/, '10-digit phone'), name: z.string().trim().min(2).max(120), password: newPassword,
     email: z.string().trim().toLowerCase().email().max(190).optional(),
     shop_name: z.string().trim().min(2).max(190), pincode: z.string().regex(/^\d{6}$/, 'Pincode is 6 digits'),
     address: z.string().trim().min(3).max(255).optional(),
