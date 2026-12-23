@@ -1,3 +1,4 @@
+import { publicCache } from '../../utils/httpCache';
 import crypto from 'crypto';
 import express, { Router } from 'express';
 import { z } from 'zod';
@@ -19,6 +20,7 @@ import { todayIst } from '../store/store.service';
  */
 /** The same banners for someone who is not signed in (the public website): the pincode they chose decides which targeted ones show. */
 export const publicAdsRouter = Router();
+publicAdsRouter.use(publicCache());
 publicAdsRouter.get('/', asyncHandler(async (req, res) => {
   const { position, pincode } = positionQuery.parse(req.query);
   res.json(await liveBanners(position, pincode ?? ''));

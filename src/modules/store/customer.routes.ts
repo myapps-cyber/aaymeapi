@@ -4,6 +4,7 @@ import { Router } from 'express';
 import { z } from 'zod';
 import { exec, pool, q, q1, withTx } from '../../db/pool';
 import { env } from '../../config/env';
+import { publicCache } from '../../utils/httpCache';
 import { authenticate, requireRole } from '../../middleware/auth';
 import { notifyUsers } from '../../services/notify';
 import { AppError, asyncHandler, notFound } from '../../utils/errors';
@@ -28,6 +29,7 @@ import { currentSubscription } from '../retailerSales/retailerSales.routes';
 export const customerRouter = Router();
 /** Read-only browsing (home, stores, search, categories, products). Open to anyone, so the public website can work like a shopping site; ordering still needs a customer sign-in. */
 export const browseRouter = Router();
+browseRouter.use(publicCache());   // anonymous browsing may be kept for a short time; for a signed-in customer (req.auth set) this does nothing and the answer stays no-store
 
 const phone = z.string().regex(/^\d{10}$/, '10-digit phone');
 const place = {

@@ -6,6 +6,7 @@ import { asyncHandler } from '../../utils/errors';
 import { storefrontProducts } from '../catalog/catalog.routes';
 import { codeFromQr, PLAY_STORE_URL, presentStore, storeLive, storeQrText } from '../store/store.service';
 import { loadSettings, pct } from '../network/network.service';
+import { publicCache } from '../../utils/httpCache';
 import { fromPaise } from '../../utils/money';
 
 /**
@@ -14,6 +15,7 @@ import { fromPaise } from '../../utils/money';
  * PUBLIC_CATALOG=off switches it off.
  */
 export const publicRouter = Router();
+publicRouter.use(publicCache());
 
 publicRouter.get('/products', asyncHandler(async (req, res) => {
   if (process.env.PUBLIC_CATALOG === 'off') { res.status(404).json({ error: { code: 'NOT_FOUND', message: 'Not found' } }); return; }

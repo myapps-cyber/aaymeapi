@@ -7,6 +7,7 @@ import cors from 'cors';
 import express from 'express';
 import rateLimit from 'express-rate-limit';
 import helmet from 'helmet';
+import { noStoreByDefault } from './utils/httpCache';
 import { env } from './config/env';
 import { authRouter } from './modules/auth/auth.routes';
 import { accountRouter } from './modules/account/account.routes';
@@ -61,7 +62,9 @@ export function createApp() {
   // Production: only the listed origins may call the API from a browser (native apps send no Origin and are unaffected). Unset = no cross-origin access.
   // Unset in production = the AAYME website itself (aayme.com and www), so a missing variable cannot take the website offline.
   const corsOrigins = (process.env.CORS_ORIGIN ?? (env.isProd ? 'https://aayme.com,https://www.aayme.com' : '')).split(',').map((o) => o.trim()).filter(Boolean);
-  app.use(cors(corsOrigins.length ? { origin: corsOrigins } : undefined));
+  // maxAge: the browser remembers the permission check for 10 minutes instead of asking before every request
+  app.use(cors(corsOrigins.length ? { origin: corsOrigins, maxAge: 600 } : { maxAge: 600 }));
+  app.use('/api', noStoreByDefault);
   // catalog imports send up to 500 rows. The payment webhook also keeps the exact bytes: its signature covers them.
   app.use(express.json({ limit: '1mb', verify: (req, _res, buf) => { if ((req as any).originalUrl.startsWith('/api/v1/payments/webhook')) (req as any).rawBody = buf; } }));
   app.use((req, res, next) => {
@@ -77,7 +80,7 @@ export function createApp() {
 
   if (!env.isTest) app.use(rateLimit({ windowMs: 60_000, limit: Number(process.env.RATE_LIMIT_PER_MIN ?? 300), standardHeaders: true, legacyHeaders: false }));
   app.get('/metrics', metricsHandler(env.isProd));
-  app.get('/health', (_req, res) => res.json({ ok: true }));
+  app.get('/health', (_req, res) => { res.setHeader('Cache-Control', 'no-store'); res.json({ ok: true }); });
   // Readiness: only report ready when the database answers (used by load balancers / orchestrators).
   // `ledger_immutable` tells operators whether the database itself blocks edits to ledger history.
   app.get('/ready', async (_req, res) => {
