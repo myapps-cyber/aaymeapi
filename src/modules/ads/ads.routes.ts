@@ -22,8 +22,8 @@ import { todayIst } from '../store/store.service';
 export const publicAdsRouter = Router();
 publicAdsRouter.use(publicCache());
 publicAdsRouter.get('/', asyncHandler(async (req, res) => {
-  const { position, pincode } = positionQuery.parse(req.query);
-  res.json(await liveBanners(position, pincode ?? ''));
+  const { position, pincode, category } = positionQuery.parse(req.query);
+  res.json(await liveBanners(position, pincode ?? '', category ?? ''));
 }));
 
 export const adsRouter = Router();
@@ -34,13 +34,13 @@ const date = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'Date looks like 2026-12-01
 const pinList = z.string().trim().max(500).regex(/^(\d{2,6})(\s*,\s*\d{2,6})*$/, 'Pincodes (or their first digits), separated by commas').nullable().optional().or(z.literal('').transform(() => null));
 const fields = {
   title: z.string().trim().min(2).max(120), category: z.enum(['festival', 'product', 'brand', 'offer', 'other']).default('offer'),
-  position: z.enum(['home', 'category', 'store']).default('home'), pincodes: pinList, starts_on: date.nullable().optional(), ends_on: date.nullable().optional(),
+  position: z.enum(['home', 'category', 'store']).default('home'), target_category: z.string().trim().max(80).nullable().optional().or(z.literal('').transform(() => null)), pincodes: pinList, starts_on: date.nullable().optional(), ends_on: date.nullable().optional(),
 };
 
 const addDays = (iso: string, n: number) => new Date(Date.parse(`${iso}T00:00:00Z`) + n * 86_400_000).toISOString().slice(0, 10);
 const day = (v: any) => (v == null ? null : v instanceof Date ? v.toISOString().slice(0, 10) : String(v).slice(0, 10));
 const present = (a: any) => ({
-  id: a.id, retailer_id: a.retailer_id, retailer_name: a.retailer_name ?? null, title: a.title, category: a.category, position: a.position, pincodes: a.pincodes,
+  id: a.id, retailer_id: a.retailer_id, retailer_name: a.retailer_name ?? null, title: a.title, category: a.category, position: a.position, target_category: a.target_category ?? null, pincodes: a.pincodes,
   image_url: a.image_key ? `/api/v1/media/${a.image_key}` : null, status: a.status, starts_on: day(a.starts_on), ends_on: day(a.ends_on),
   plan_name: a.plan_name, days: a.days, price: fromPaise(Number(a.price_paise)), payment_ref: a.payment_ref, reject_reason: a.reject_reason, views: Number(a.views), clicks: Number(a.clicks),
 });
@@ -76,20 +76,22 @@ adsRouter.put('/plans/:id', requireRole('admin'), asyncHandler(async (req, res) 
 
 // ---- Customers
 /** Approved banners for one place, narrowed to those aimed at this pincode (or at everyone). Counts a view for each one shown. */
-async function liveBanners(position: 'home' | 'category' | 'store', pincode: string) {
+async function liveBanners(position: 'home' | 'category' | 'store', pincode: string, category = '') {
   const today = todayIst();
   const rows = await q<any>(pool, `SELECT * FROM ad_banners WHERE status = 'approved' AND position = ? AND image_key IS NOT NULL
       AND (starts_on IS NULL OR starts_on <= ?) AND (ends_on IS NULL OR ends_on >= ?) ORDER BY (price_paise > 0) DESC, price_paise DESC, id DESC LIMIT 50`, [position, today, today]);
-  const shown = rows.filter((a) => !a.pincodes || (pincode && String(a.pincodes).split(',').some((p) => pincode.startsWith(p.trim())))).slice(0, 10);
+  // on a category page: banners aimed at that category, and those aimed at none in particular
+  const forHere = rows.filter((a) => position !== 'category' || !a.target_category || (category && String(a.target_category).toLowerCase() === category.toLowerCase()));
+  const shown = forHere.filter((a) => !a.pincodes || (pincode && String(a.pincodes).split(',').some((p) => pincode.startsWith(p.trim())))).slice(0, 10);
   if (shown.length) await exec(pool, 'UPDATE ad_banners SET views = views + 1 WHERE id IN (?)', [shown.map((a) => a.id)]);
   return { banners: shown.map((a) => ({ id: a.id, title: a.title, image_url: `/api/v1/media/${a.image_key}`, retailer_id: a.retailer_id })) };
 }
-const positionQuery = z.object({ position: z.enum(['home', 'category', 'store']).default('home'), pincode: z.string().regex(/^\d{6}$/).optional() });
+const positionQuery = z.object({ position: z.enum(['home', 'category', 'store']).default('home'), pincode: z.string().regex(/^\d{6}$/).optional(), category: z.string().trim().max(80).optional() });
 
 adsRouter.get('/live', requireRole('customer'), asyncHandler(async (req, res) => {
-  const { position } = positionQuery.parse(req.query);
+  const { position, category } = positionQuery.parse(req.query);
   const me = await q1<any>(pool, 'SELECT pincode FROM customer_profiles WHERE user_id = ?', [req.auth!.userId]);
-  res.json(await liveBanners(position, String(me?.pincode ?? '')));
+  res.json(await liveBanners(position, String(me?.pincode ?? ''), category ?? ''));
 }));
 adsRouter.post('/:id/click', requireRole('customer'), asyncHandler(async (req, res) => {
   await exec(pool, "UPDATE ad_banners SET clicks = clicks + 1 WHERE id = ? AND status = 'approved'", [idParam(req)]);
@@ -116,8 +118,8 @@ adsRouter.post('/', asyncHandler(async (req, res) => {
     plan = b.plan_id ? await q1<any>(pool, 'SELECT * FROM ad_plans WHERE id = ? AND is_active = 1', [b.plan_id]) : null;
     if (!plan) throw new AppError(400, 'NO_PLAN', 'Choose a banner plan');
   }
-  const r = await exec(pool, `INSERT INTO ad_banners (retailer_id, title, category, position, pincodes, status, starts_on, ends_on, plan_name, days, price_paise) VALUES (?,?,?,?,?,?,?,?,?,?,?)`,
-    [retailer ? req.auth!.userId : null, b.title, b.category, b.position, b.pincodes?.replace(/\s/g, '') ?? null, retailer ? 'draft' : 'approved',
+  const r = await exec(pool, `INSERT INTO ad_banners (retailer_id, title, category, position, target_category, pincodes, status, starts_on, ends_on, plan_name, days, price_paise) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)`,
+    [retailer ? req.auth!.userId : null, b.title, b.category, b.position, b.position === 'category' ? b.target_category || null : null, b.pincodes?.replace(/\s/g, '') ?? null, retailer ? 'draft' : 'approved',
       b.starts_on ?? null, retailer ? null : b.ends_on ?? null, plan?.name ?? null, plan?.days ?? null, plan?.price_paise ?? 0]);
   const a = await find(r.insertId);
   const upi = retailer ? await companyPayment() : null;

@@ -93,6 +93,20 @@ customerRouter.put('/me', asyncHandler(async (req, res) => {
 type Where = { lat?: number | null; lng?: number | null; pincode?: string | null };
 const coords = z.object({ lat: z.coerce.number().min(-90).max(90).optional(), lng: z.coerce.number().min(-180).max(180).optional(), pincode: z.string().regex(/^\d{6}$/).optional() });
 
+/**
+ * Stores a customer is shown are the ones in their area, not every live store in the country.
+ *  - both places known on the map: within STORE_RADIUS_KM (default 30; 0 turns the limit off);
+ *  - otherwise the same pincode area (the first 3 digits of the pincode, which is the post office district);
+ *  - when neither can be compared, or the customer's place is unknown, the store stays (the screens then ask for a location).
+ */
+const RADIUS_KM = Number(process.env.STORE_RADIUS_KM ?? 30);
+export function inCustomersArea(where: { pincode?: string | null }, store: { pincode?: string | null }, distanceKm: number | null): boolean {
+  if (!RADIUS_KM) return true;
+  if (where.pincode && store.pincode) return String(store.pincode).slice(0, 3) === where.pincode.slice(0, 3) || (distanceKm != null && distanceKm <= RADIUS_KM);
+  if (distanceKm != null) return distanceKm <= RADIUS_KM;
+  return true;
+}
+
 /** Live stores (active subscription, switched on), each with its distance from the customer when both places are known. */
 async function liveStores(where: Where, opts: { q?: string; category?: string; limit?: number } = {}) {
   const args: unknown[] = []; const cond: string[] = ['s.is_active = 1', `(${env.freeOnboarding ? '1 = 1' : '1 = 0'} OR EXISTS (SELECT 1 FROM retailer_subscriptions rs WHERE rs.retailer_id = s.retailer_id AND rs.status = 'active' AND rs.ends_at > UTC_TIMESTAMP())
@@ -100,7 +114,8 @@ async function liveStores(where: Where, opts: { q?: string; category?: string; l
   if (opts.q) { cond.push('(s.name LIKE ? OR s.address LIKE ? OR EXISTS (SELECT 1 FROM store_products p WHERE p.retailer_id = s.retailer_id AND p.deleted_at IS NULL AND p.is_active = 1 AND (p.name LIKE ? OR p.brand LIKE ?)))'); const l = `%${opts.q}%`; args.push(l, l, l, l); }
   if (opts.category) { cond.push('EXISTS (SELECT 1 FROM store_products p WHERE p.retailer_id = s.retailer_id AND p.deleted_at IS NULL AND p.is_active = 1 AND p.category = ?)'); args.push(opts.category); }
   const rows = await q<any>(pool, `SELECT s.* FROM retailer_stores s WHERE ${cond.join(' AND ')} LIMIT 500`, args);
-  const withDist = rows.map((s) => ({ s, d: where.lat != null && where.lng != null && s.lat != null && s.lng != null ? distanceKm(where.lat, where.lng, Number(s.lat), Number(s.lng)) : null }));
+  const withDist = rows.map((s) => ({ s, d: where.lat != null && where.lng != null && s.lat != null && s.lng != null ? distanceKm(where.lat, where.lng, Number(s.lat), Number(s.lng)) : null }))
+    .filter((x) => inCustomersArea(where, x.s, x.d));
   // without a position, stores in the same pincode (then the same area, the first 3 digits) come first
   const rank = (s: any) => (!where.pincode || !s.pincode ? 2 : s.pincode === where.pincode ? 0 : String(s.pincode).slice(0, 3) === where.pincode.slice(0, 3) ? 1 : 2);
   withDist.sort((a, b) => (a.d ?? 1e9) - (b.d ?? 1e9) || rank(a.s) - rank(b.s) || a.s.name.localeCompare(b.s.name));
@@ -109,7 +124,7 @@ async function liveStores(where: Where, opts: { q?: string; category?: string; l
 const storeCard = (x: { s: any; d: number | null }) => presentStore(x.s, { distance: x.d });
 
 async function whereOf(req: any, qs: { lat?: number; lng?: number; pincode?: string }): Promise<Where> {
-  if (qs.lat != null && qs.lng != null) return { lat: qs.lat, lng: qs.lng, pincode: qs.pincode };
+  if (qs.lat != null && qs.lng != null) return { lat: qs.lat, lng: qs.lng, pincode: qs.pincode ?? (req.auth ? (await mine(req.auth.userId)).pincode : undefined) };
   if (!req.auth) return { pincode: qs.pincode };     // someone who is not signed in: only what they tell us
   const m = await mine(req.auth.userId);
   return { lat: m.lat == null ? null : Number(m.lat), lng: m.lng == null ? null : Number(m.lng), pincode: qs.pincode ?? m.pincode };
