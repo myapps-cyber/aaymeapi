@@ -149,14 +149,15 @@ const productBody = z.object({
 
 storeRouter.get('/products', asyncHandler(async (req, res) => {
   const qs = z.object({ q: z.string().trim().max(100).optional(), status: z.enum(['all', 'active', 'hidden', 'low', 'out']).default('all'), category: z.string().trim().max(80).optional(),
-    limit: z.coerce.number().int().min(1).max(200).default(100), offset: z.coerce.number().int().min(0).default(0) }).parse(req.query);
+    limit: z.coerce.number().int().min(1).max(500).default(100), offset: z.coerce.number().int().min(0).default(0) }).parse(req.query);
   const where = ['retailer_id = ?', 'deleted_at IS NULL']; const args: unknown[] = [req.auth!.userId];
   if (qs.q) { where.push('(name LIKE ? OR brand LIKE ? OR barcode = ? OR sku LIKE ?)'); args.push(`%${qs.q}%`, `%${qs.q}%`, qs.q, `%${qs.q}%`); }
   if (qs.category) { where.push('category = ?'); args.push(qs.category); }
   if (qs.status === 'active') where.push('is_active = 1'); else if (qs.status === 'hidden') where.push('is_active = 0'); else if (qs.status === 'low') where.push("kind = 'product' AND stock_qty > 0 AND stock_qty <= 5"); else if (qs.status === 'out') where.push("kind = 'product' AND stock_qty <= 0");
   const rows = await q<any>(pool, `SELECT * FROM store_products WHERE ${where.join(' AND ')} ORDER BY id DESC LIMIT ? OFFSET ?`, [...args, qs.limit, qs.offset]);
   const cats = await q<any>(pool, 'SELECT DISTINCT category FROM store_products WHERE retailer_id = ? AND deleted_at IS NULL AND category IS NOT NULL ORDER BY category', [req.auth!.userId]);
-  res.json({ products: await withPhotos(rows), categories: cats.map((c) => c.category) });
+  const total = Number((await q1<any>(pool, `SELECT COUNT(*) n FROM store_products WHERE ${where.join(' AND ')}`, args))!.n);
+  res.json({ products: await withPhotos(rows), total, categories: cats.map((c) => c.category) });
 }));
 
 storeRouter.get('/products/by-barcode/:code', asyncHandler(async (req, res) => {
@@ -232,12 +233,12 @@ storeRouter.delete('/products/:id', asyncHandler(async (req, res) => {
 
 // The distributor's catalogue, as this retailer sees it (their own rates), so products can be copied into the store.
 storeRouter.get('/distributor-products', asyncHandler(async (req, res) => {
-  const qs = z.object({ distributor_id: z.coerce.number().int().positive(), q: z.string().trim().max(100).optional(), category: z.string().trim().max(80).optional(), limit: z.coerce.number().int().min(1).max(100).default(50) }).parse(req.query);
+  const qs = z.object({ distributor_id: z.coerce.number().int().positive(), q: z.string().trim().max(100).optional(), category: z.string().trim().max(80).optional(), limit: z.coerce.number().int().min(1).max(500).default(100) }).parse(req.query);
   if (!(await storeAccess(pool, req.auth!.userId, qs.distributor_id))) throw notFound('Distributor');
   const r = await storefrontProducts(qs.distributor_id, { q: qs.q, category: qs.category, limit: qs.limit, retailerId: req.auth!.userId });
   const mine = new Set((await q<any>(pool, 'SELECT source_product_id FROM store_products WHERE retailer_id = ? AND source_distributor_id = ? AND deleted_at IS NULL', [req.auth!.userId, qs.distributor_id])).map((x) => Number(x.source_product_id)));
   res.json({ products: (r.products as any[]).map((p) => ({ id: p.id, name: p.display_name ?? p.name, brand: p.brand, category: p.category, unit: p.unit, barcode: p.barcode, price: p.price, gst_rate_bps: p.gst_rate_bps, mrp: p.mrp, image_url: p.image_url,
-    your_cost: money(withGst(toPaise(p.price), p.gst_rate_bps)), in_stock: Number(p.available_qty ?? p.stock_qty) > 0, already_in_store: mine.has(Number(p.id)) })), categories: r.categories, hidden_by_category: r.hidden_by_category });
+    your_cost: money(withGst(toPaise(p.price), p.gst_rate_bps)), in_stock: Number(p.available_qty ?? p.stock_qty) > 0, already_in_store: mine.has(Number(p.id)) })), categories: r.categories, total: r.total, hidden_by_category: r.hidden_by_category });
 }));
 
 // Copy products from a distributor's catalogue into the store. The retailer's cost is what they pay (with GST); the selling price is cost + markup unless a price is given.
@@ -245,7 +246,7 @@ storeRouter.post('/products/import', asyncHandler(async (req, res) => {
   const s = await myStore(req);
   const b = z.object({ distributor_id: z.number().int().positive(), product_ids: z.array(z.number().int().positive()).min(1).max(100), markup_percent: z.number().min(0).max(500).default(10), stock_qty: z.number().int().min(0).default(0) }).parse(req.body);
   if (!(await storeAccess(pool, s.retailer_id, b.distributor_id))) throw notFound('Distributor');
-  const all = await storefrontProducts(b.distributor_id, { limit: 200, retailerId: s.retailer_id });
+  const all = await storefrontProducts(b.distributor_id, { ids: b.product_ids, limit: 200, retailerId: s.retailer_id });
   const byId = new Map<number, any>((all.products as any[]).map((p) => [Number(p.id), p]));
   let added = 0; const skipped: { id: number; reason: string }[] = [];
   for (const id of b.product_ids) {

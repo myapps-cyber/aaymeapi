@@ -5,6 +5,7 @@ import { migrate } from '../scripts/migrate';
 import { createApp } from '../src/app';
 import { exec, pool } from '../src/db/pool';
 import { createOtp } from '../src/modules/auth/auth.routes';
+import { env } from '../src/config/env';
 
 const app = createApp();
 let n = 0;
@@ -20,7 +21,7 @@ describe('staff never sign in or reset with a code alone', () => {
     for (const role of ['admin', 'company_employee']) {
       const p = phone(); const email = `s${p}@t.local`;
       await exec(pool, 'INSERT INTO users (role, phone, email, email_verified_at, name, password_hash) VALUES (?,?,?,UTC_TIMESTAMP(),?,?)', [role, p, email, 'Staff', await bcrypt.hash('password123', 4)]);
-      await request(app).post('/api/v1/auth/otp/request').send({ identifier: email, purpose: 'login' }).expect(202);          // same answer as for anyone
+      expect((await request(app).post('/api/v1/auth/otp/request').send({ identifier: email, purpose: 'login' }).expect(403)).body.error.code).toBe('STAFF_USE_PASSWORD');   // no code is even sent
       const code = await createOtp(pool, email, 'login');
       const res = await request(app).post('/api/v1/auth/otp/verify').send({ identifier: email, purpose: 'login', code });
       expect(res.status).toBe(403); expect(res.body.error.code).toBe('STAFF_USE_PASSWORD');
@@ -56,5 +57,27 @@ describe('employees stop with their distributor', () => {
 
     await request(app).post(`/api/v1/admin/users/${d.id}/status`).set(auth(a)).send({ is_active: true }).expect(200);
     await request(app).get('/api/v1/me').set(auth(e.access_token)).expect(200);
+  });
+});
+
+describe('asking for a code', () => {
+  it('tells a stranger to sign up, tells a user with no way to receive a code what to do, and masks the email it used', async () => {
+    const reqCode = (identifier: string) => request(app).post('/api/v1/auth/otp/request').send({ identifier, purpose: 'reset' });
+    const none = await reqCode('9999999999');
+    expect(none.status).toBe(404); expect(none.body.error.code).toBe('ACCOUNT_NOT_FOUND'); expect(none.body.error.message).toMatch(/Create an account/);
+    // an account with an email gets a code and sees where it went, masked
+    const p = phone(); const email = `masked${p}@example.com`;
+    await request(app).post('/api/v1/auth/register').send({ role: 'retailer', phone: p, email, name: 'Owner', password: 'password123', shop_name: 'Shop', pincode: '110001' }).expect(201);
+    const ok = await reqCode(email).expect(202);
+    expect(ok.body.sent).toBe(true); expect(ok.body.email).toMatch(/^ma\*+@example\.com$/); expect(JSON.stringify(ok.body)).not.toContain(email);
+    // no email and no SMS service (outside the test setup): nothing could be sent, so it says what to do instead of "sent"
+    const q = phone();
+    await exec(pool, "INSERT INTO users (role, phone, name, password_hash) VALUES ('retailer', ?, 'No Mail', ?)", [q, await bcrypt.hash('password123', 4)]);
+    const saved = { k: process.env.MSG91_AUTH_KEY, t: process.env.MSG91_OTP_TEMPLATE };
+    const wasTest = env.isTest; (env as any).isTest = false;       // the SMS service counts as "on" under test; look at it as production would
+    try {
+      const no = await reqCode(q);
+      expect(no.status).toBe(422); expect(no.body.error.code).toBe('NO_CODE_CHANNEL');
+    } finally { (env as any).isTest = wasTest; process.env.MSG91_AUTH_KEY = saved.k; process.env.MSG91_OTP_TEMPLATE = saved.t; }
   });
 });

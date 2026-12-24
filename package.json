@@ -12,6 +12,7 @@
     "create-admin": "tsx scripts/create-admin.ts",
     "mail-test": "tsx scripts/mail-test.ts",
     "prod-check": "tsx scripts/prod-check.ts",
+    "media-check": "tsx scripts/media-check.ts",
     "typecheck": "tsc --noEmit -p .",
     "test": "vitest run"
   },

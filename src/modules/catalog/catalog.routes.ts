@@ -81,10 +81,11 @@ export async function presentProducts(c: Conn, rows: any[]) {
 }
 
 /** What a retailer may see of a distributor's catalog: active, not deleted; searchable. */
-export async function storefrontProducts(distributorId: number, opts: { q?: string; category?: string; id?: number; limit?: number; offset?: number; retailerId?: number } = {}) {
+export async function storefrontProducts(distributorId: number, opts: { q?: string; category?: string; id?: number; ids?: number[]; limit?: number; offset?: number; retailerId?: number } = {}) {
   const where = ['distributor_id = ?', 'deleted_at IS NULL', 'is_active = 1', "review_status = 'approved'"];
   const args: unknown[] = [distributorId];
   if (opts.id) { where.push('id = ?'); args.push(opts.id); }    // one product, for its own page (the same visibility rules apply)
+  if (opts.ids?.length) { where.push('id IN (?)'); args.push(opts.ids); }   // chosen products (copying to a store): the same visibility rules apply, however long the catalogue is
   // a retailer given categories sees (and so can price and order) only products of those; others see everything
   const scopeIds = opts.retailerId ? await allowedCategoryIds(pool, opts.retailerId, distributorId) : null;
   const scope = categoryClause(scopeIds);
@@ -95,6 +96,7 @@ export async function storefrontProducts(distributorId: number, opts: { q?: stri
   if (opts.q) { where.push('(name LIKE ? OR brand LIKE ? OR sku LIKE ? OR barcode IN (?) OR variant_group LIKE ?)'); const like = `%${opts.q}%`; args.push(like, like, like, barcodeForms(opts.q), like); }
   if (opts.category) { where.push('category = ?'); args.push(opts.category); }
   const rows = await q<any>(pool, `SELECT * FROM products WHERE ${where.join(' AND ')} ORDER BY (stock_qty > 0) DESC, COALESCE(variant_group, name), name, variant_label LIMIT ? OFFSET ?`, [...args, opts.limit ?? 200, opts.offset ?? 0]);
+  const total = Number((await q1<any>(pool, `SELECT COUNT(*) n FROM products WHERE ${where.join(' AND ')}`, args))!.n);   // all that match, so a screen can offer "load more"
   const categories = (await q<any>(pool, `SELECT DISTINCT category FROM products WHERE distributor_id = ? AND deleted_at IS NULL AND is_active = 1 AND review_status = 'approved' AND category IS NOT NULL${scope.sql}${own.sql} ORDER BY category`, [distributorId, ...scope.args, ...own.args])).map((r) => r.category as string);
   const products = await presentProducts(pool, rows);
   if (opts.retailerId) await applyCustomerPrices(products, rows, distributorId, opts.retailerId);
@@ -105,7 +107,7 @@ export async function storefrontProducts(distributorId: number, opts: { q?: stri
       [distributorId, ...own.args, ...(scopeIds.length ? [scopeIds] : [])]);
     hidden_by_category = Number(h?.n ?? 0);
   }
-  return { products, categories, hidden_by_category };
+  return { products, categories, total, hidden_by_category };
 }
 
 /**

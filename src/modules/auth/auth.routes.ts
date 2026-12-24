@@ -250,19 +250,27 @@ const identifierSchema = z.string().trim().min(5).max(190).transform((s) => (s.i
 const findByIdentifier = (identifier: string) =>
   q1<any>(pool, 'SELECT * FROM users WHERE (email = ? OR phone = ?) AND is_active = 1 LIMIT 1', [identifier, identifier]);
 
+/** "ra***@gmail.com": enough for the person to recognise their address, not enough to learn it. */
+const maskEmail = (e: string) => { const [n, d] = e.split('@'); return `${n.slice(0, 2)}${'*'.repeat(Math.max(2, Math.min(5, n.length - 2)))}@${d}`; };
+const smsEnabled = () => !!(process.env.MSG91_AUTH_KEY && process.env.MSG91_OTP_TEMPLATE) || env.isTest;
+
 authRouter.post('/otp/request', asyncHandler(async (req, res) => {
   const b = z.object({ identifier: identifierSchema, purpose: z.enum(['login', 'reset']) }).parse(req.body);
-  // Same response whether or not the account exists (or has an email / mobile), so accounts can't be enumerated.
-  // The one code goes by SMS to the account's mobile and by email to its address, whichever it has; either works.
   const user = await findByIdentifier(b.identifier);
+  // Say so plainly when there is no such account, so the person is taken to sign up instead of waiting for a code that will never come.
+  // (Sign-up already tells anyone whether a phone or email is taken, and this route is limited per address, so little more is revealed.)
+  if (!user) throw new AppError(404, 'ACCOUNT_NOT_FOUND', 'No account was found with this mobile number or email. Create an account to continue.');
+  // Admin and company staff use password + emailed code, never a code alone
+  if (isStaffRole(user.role)) throw new AppError(403, 'STAFF_USE_PASSWORD', 'Admin and company accounts sign in with the password and an emailed code. To reset a password, ask the administrator.');
+  // A code can only go by email (when the account has one) or by SMS (when an SMS service is switched on). With neither, say what to do instead of "sent".
+  if (!user.email && !(user.phone && smsEnabled())) throw new AppError(422, 'NO_CODE_CHANNEL', 'This account has no email address, and codes by SMS are not switched on yet. Ask your distributor or AAYME support to reset your password, then add an email in Account.');
   const code = await createOtp(pool, b.identifier, b.purpose);
-  // Admin and company staff use password + emailed code, never a code alone: nothing is sent (same answer, so nothing is revealed)
-  const [bySms, byMail] = user && !isStaffRole(user.role) ? await Promise.all([
-    user.phone ? smsCode(user.phone, code, user.id) : false,
+  const [bySms, byMail] = await Promise.all([
+    user.phone && smsEnabled() ? smsCode(user.phone, code, user.id) : false,
     user.email ? mailCode(user.email, code, b.purpose, user.id) : false,
-  ]) : [false, false];
-  const delivered = bySms || byMail;
-  res.status(202).json({ sent: true, ...(env.otpDevEcho && delivered ? { dev_code: code } : {}) });
+  ]);
+  if (!bySms && !byMail && !env.testOtp) throw new AppError(503, 'CODE_NOT_SENT', 'We could not send the code right now. Please try again in a few minutes.');
+  res.status(202).json({ sent: true, ...(byMail && user.email ? { email: maskEmail(user.email) } : {}), ...(bySms ? { sms: true } : {}), ...(env.otpDevEcho && (bySms || byMail) ? { dev_code: code } : {}) });
 }));
 
 authRouter.post('/otp/verify', asyncHandler(async (req, res) => {

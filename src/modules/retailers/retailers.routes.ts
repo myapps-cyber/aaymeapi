@@ -123,7 +123,7 @@ retailerRouter.get('/stores/:distributorId/products', asyncHandler(async (req, r
   // A distributor's catalog is not public: only connected retailers, or retailers in a pincode it sells to, may see it.
   if (!(await storeAccess(pool, req.auth!.userId, id))) throw notFound('Store');
   const qs = z.object({ q: z.string().trim().max(100).optional(), category: z.string().trim().max(80).optional(), id: z.coerce.number().int().positive().optional(),
-    limit: z.coerce.number().int().min(1).max(200).default(100), offset: z.coerce.number().int().min(0).default(0) }).parse(req.query);
+    limit: z.coerce.number().int().min(1).max(500).default(100), offset: z.coerce.number().int().min(0).default(0) }).parse(req.query);
   res.json(await storefrontProducts(id, { ...qs, retailerId: req.auth!.userId }));
 }));
 

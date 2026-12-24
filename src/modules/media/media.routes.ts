@@ -11,10 +11,12 @@ mediaRouter.get('/:key', asyncHandler(async (req, res) => {
   const valid = /^[a-f0-9]{40}$/.test(key);
   const img = valid ? ((await q1<any>(pool, 'SELECT mime FROM product_images WHERE file_key = ?', [key])) ?? (await q1<any>(pool, 'SELECT photo_mime AS mime FROM field_logs WHERE photo_key = ?', [key])) ?? (await q1<any>(pool, 'SELECT mime FROM store_product_images WHERE file_key = ?', [key])) ?? (await q1<any>(pool, 'SELECT image_mime AS mime FROM store_offers WHERE image_key = ?', [key])) ?? (await q1<any>(pool, 'SELECT image_mime AS mime FROM ad_banners WHERE image_key = ?', [key])) ?? (await q1<any>(pool, 'SELECT mime FROM store_shop_photos WHERE file_key = ?', [key]))) : undefined;
   if (!img) return void res.status(404).json({ error: { code: 'NOT_FOUND', message: 'Photo not found' } });
+  const bytes = await storage.read(`${key}.${EXT[img.mime as keyof typeof EXT]}`);
+  // the file is gone from storage (the record is still there): a plain not-found that nobody may keep. The picture headers (and the year-long
+  // "never changes" cache) are only for a picture that was actually found, or a missing file would stay missing in browsers and the CDN for a year.
+  if (!bytes) { res.setHeader('Cache-Control', 'no-store'); return void res.status(404).json({ error: { code: 'NOT_FOUND', message: 'Photo not found' } }); }
   res.setHeader('Content-Type', img.mime);
   res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
   res.setHeader('Cross-Origin-Resource-Policy', 'cross-origin'); // the web app loads these from another origin
-  const bytes = await storage.read(`${key}.${EXT[img.mime as keyof typeof EXT]}`);
-  if (!bytes) return void res.status(404).json({ error: { code: 'NOT_FOUND', message: 'Photo not found' } });
   res.end(bytes);
 }));

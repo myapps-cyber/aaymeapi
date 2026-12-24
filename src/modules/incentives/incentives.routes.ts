@@ -168,9 +168,9 @@ adminIncentivesRouter.get('/incentives/summary', asyncHandler(async (_req, res) 
   const paid = Number((await q1<any>(pool, "SELECT COALESCE(SUM(amount_paise),0) v FROM incentive_dues_payments WHERE status = 'confirmed'"))!.v);
   const counts = (await q1<any>(pool, `SELECT (SELECT COUNT(*) FROM incentive_dues_payments WHERE status = 'pending') dues_to_check, (SELECT COUNT(*) FROM incentive_payouts WHERE status = 'requested') payouts_to_send,
     (SELECT COUNT(*) FROM order_attributions WHERE status = 'open') open_orders`))!;
-  const owing = await q<any>(pool, `SELECT pi.owner_retailer_id id, rs.name store, SUM(pi.amount_paise) owed,
+  const owing = await q<any>(pool, `SELECT * FROM (SELECT pi.owner_retailer_id id, rs.name store, SUM(pi.amount_paise) owed,
       (SELECT COALESCE(SUM(amount_paise),0) FROM incentive_dues_payments p WHERE p.owner_retailer_id = pi.owner_retailer_id AND p.status = 'confirmed') paid
-    FROM partner_incentives pi LEFT JOIN retailer_stores rs ON rs.retailer_id = pi.owner_retailer_id GROUP BY pi.owner_retailer_id, rs.name HAVING owed > paid ORDER BY owed - paid DESC LIMIT 20`);
+    FROM partner_incentives pi LEFT JOIN retailer_stores rs ON rs.retailer_id = pi.owner_retailer_id GROUP BY pi.owner_retailer_id, rs.name) t WHERE owed > paid ORDER BY owed - paid DESC LIMIT 20`);
   res.json({
     incentives: Number(t.n), total: money(t.total), reversed: money(t.reversed), pending: money(t.pending), available: money(t.available), from_orders: Number(t.from_orders), from_leads: Number(t.from_leads),
     dues_collected: money(paid), dues_outstanding: money(Math.max(0, Number(t.total) - paid)), dues_to_check: Number(counts.dues_to_check), payouts_to_send: Number(counts.payouts_to_send), open_orders: Number(counts.open_orders),

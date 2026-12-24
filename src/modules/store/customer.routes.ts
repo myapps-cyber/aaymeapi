@@ -234,7 +234,7 @@ browseRouter.get('/stores/:id', asyncHandler(async (req, res) => { res.json(awai
 
 browseRouter.get('/stores/:id/products', asyncHandler(async (req, res) => {
   const id = idParam(req);
-  const qs = z.object({ q: z.string().trim().max(100).optional(), category: z.string().trim().max(80).optional(), id: z.coerce.number().int().positive().optional(), limit: z.coerce.number().int().min(1).max(200).default(100), offset: z.coerce.number().int().min(0).default(0) }).parse(req.query);
+  const qs = z.object({ q: z.string().trim().max(100).optional(), category: z.string().trim().max(80).optional(), id: z.coerce.number().int().positive().optional(), limit: z.coerce.number().int().min(1).max(500).default(100), offset: z.coerce.number().int().min(0).default(0) }).parse(req.query);
   const s = await q1<any>(pool, 'SELECT * FROM retailer_stores WHERE retailer_id = ?', [id]);
   if (!s || !(await storeLive(pool, s))) throw notFound('Store');
   const where = ['retailer_id = ?', 'deleted_at IS NULL', 'is_active = 1']; const args: unknown[] = [id];
@@ -242,7 +242,8 @@ browseRouter.get('/stores/:id/products', asyncHandler(async (req, res) => {
   if (qs.category) { where.push('category = ?'); args.push(qs.category); }
   if (qs.id) { where.push('id = ?'); args.push(qs.id); }
   const rows = await q<any>(pool, `SELECT * FROM store_products WHERE ${where.join(' AND ')} ORDER BY (stock_qty > 0 OR kind = 'service') DESC, category, name LIMIT ? OFFSET ?`, [...args, qs.limit, qs.offset]);
-  res.json({ products: rows.map((p) => { const o = presentProduct(p); return { ...o, stock_qty: (o.kind === 'service' ? 20 : Math.min(o.stock_qty, 20)) }; }) });     // the exact stock stays private
+  const total = Number((await q1<any>(pool, `SELECT COUNT(*) n FROM store_products WHERE ${where.join(' AND ')}`, args))!.n);
+  res.json({ total, products: rows.map((p) => { const o = presentProduct(p); return { ...o, stock_qty: (o.kind === 'service' ? 20 : Math.min(o.stock_qty, 20)) }; }) });     // the exact stock stays private
 }));
 
 // Scanning a store's QR code: the store opens, and the customer joins its customer list (once).

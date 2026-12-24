@@ -80,7 +80,8 @@ describe('OTP by email (Nodemailer)', () => {
     expect(viaPhone.body.id).toBe(u.id);
 
     const n0 = testOutbox.length;
-    const unknown = await request(app).post('/api/v1/auth/otp/request').send({ identifier: 'nobody@nowhere.test', purpose: 'login' }).expect(202);
+    const unknown = await request(app).post('/api/v1/auth/otp/request').send({ identifier: 'nobody@nowhere.test', purpose: 'login' }).expect(404);
+    expect(unknown.body.error.code).toBe('ACCOUNT_NOT_FOUND');        // say so: the person is sent to sign up, no code is created
     expect(unknown.body.dev_code).toBeUndefined();
     expect(testOutbox.length).toBe(n0); // nothing is mailed, and the response gives no hint
   });
@@ -109,9 +110,9 @@ describe('OTP by email (Nodemailer)', () => {
     expect(r.body.role).toBe('customer');
     await request(app).post('/api/v1/auth/login').send({ phone, password: 'second-pass-2' }).expect(200);
     await request(app).post('/api/v1/auth/login').send({ phone, password: 'first-pass-1' }).expect(401);
-    // an unknown number gets the same answer and no SMS
+    // an unknown number is told so, and gets no SMS
     const n1 = testSmsOutbox.length;
-    await request(app).post('/api/v1/auth/otp/request').send({ identifier: '7000000001', purpose: 'reset' }).expect(202);
+    expect((await request(app).post('/api/v1/auth/otp/request').send({ identifier: '7000000001', purpose: 'reset' }).expect(404)).body.error.code).toBe('ACCOUNT_NOT_FOUND');
     expect(testSmsOutbox.length).toBe(n1);
   });
 

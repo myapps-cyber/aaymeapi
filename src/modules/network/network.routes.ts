@@ -164,9 +164,10 @@ adminNetworkRouter.get('/network/summary', asyncHandler(async (_req, res) => {
   const paid = Number((await q1<any>(pool, "SELECT COALESCE(SUM(amount_paise),0) v FROM network_dues_payments WHERE status = 'confirmed'"))!.v);
   const counts = (await q1<any>(pool, `SELECT (SELECT COUNT(*) FROM network_dues_payments WHERE status = 'pending') dues_to_check, (SELECT COUNT(*) FROM network_payouts WHERE status = 'requested') payouts_to_send,
     (SELECT COUNT(*) FROM customer_owners) owned_customers`))!;
-  const top = await q<any>(pool, `SELECT nc.seller_retailer_id id, rs.name store, SUM(nc.total_paise) owed,
+  // the totals are worked out first, then compared: MariaDB does not allow HAVING to compare an aggregate's name with a subquery's name in one step
+  const top = await q<any>(pool, `SELECT * FROM (SELECT nc.seller_retailer_id id, rs.name store, SUM(nc.total_paise) owed,
       (SELECT COALESCE(SUM(amount_paise),0) FROM network_dues_payments p WHERE p.seller_retailer_id = nc.seller_retailer_id AND p.status = 'confirmed') paid
-    FROM network_commissions nc LEFT JOIN retailer_stores rs ON rs.retailer_id = nc.seller_retailer_id GROUP BY nc.seller_retailer_id, rs.name HAVING owed > paid ORDER BY owed - paid DESC LIMIT 20`);
+    FROM network_commissions nc LEFT JOIN retailer_stores rs ON rs.retailer_id = nc.seller_retailer_id GROUP BY nc.seller_retailer_id, rs.name) t WHERE owed > paid ORDER BY owed - paid DESC LIMIT 20`);
   res.json({
     cross_store_orders: Number(t.orders), commission_total: money(t.total), company_revenue: money(t.company), owner_earnings: money(t.owner),
     owner_pending: money(t.owner_pending), owner_available: money(t.owner_available), dues_collected: money(paid), dues_outstanding: money(Math.max(0, Number(t.total) - paid)),
