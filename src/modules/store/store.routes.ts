@@ -237,7 +237,7 @@ storeRouter.get('/distributor-products', asyncHandler(async (req, res) => {
   const r = await storefrontProducts(qs.distributor_id, { q: qs.q, category: qs.category, limit: qs.limit, retailerId: req.auth!.userId });
   const mine = new Set((await q<any>(pool, 'SELECT source_product_id FROM store_products WHERE retailer_id = ? AND source_distributor_id = ? AND deleted_at IS NULL', [req.auth!.userId, qs.distributor_id])).map((x) => Number(x.source_product_id)));
   res.json({ products: (r.products as any[]).map((p) => ({ id: p.id, name: p.display_name ?? p.name, brand: p.brand, category: p.category, unit: p.unit, barcode: p.barcode, price: p.price, gst_rate_bps: p.gst_rate_bps, mrp: p.mrp, image_url: p.image_url,
-    your_cost: money(withGst(toPaise(p.price), p.gst_rate_bps)), in_stock: Number(p.available_qty ?? p.stock_qty) > 0, already_in_store: mine.has(Number(p.id)) })), categories: r.categories });
+    your_cost: money(withGst(toPaise(p.price), p.gst_rate_bps)), in_stock: Number(p.available_qty ?? p.stock_qty) > 0, already_in_store: mine.has(Number(p.id)) })), categories: r.categories, hidden_by_category: r.hidden_by_category });
 }));
 
 // Copy products from a distributor's catalogue into the store. The retailer's cost is what they pay (with GST); the selling price is cost + markup unless a price is given.

@@ -98,7 +98,14 @@ export async function storefrontProducts(distributorId: number, opts: { q?: stri
   const categories = (await q<any>(pool, `SELECT DISTINCT category FROM products WHERE distributor_id = ? AND deleted_at IS NULL AND is_active = 1 AND review_status = 'approved' AND category IS NOT NULL${scope.sql}${own.sql} ORDER BY category`, [distributorId, ...scope.args, ...own.args])).map((r) => r.category as string);
   const products = await presentProducts(pool, rows);
   if (opts.retailerId) await applyCustomerPrices(products, rows, distributorId, opts.retailerId);
-  return { products, categories };
+  // products this retailer cannot see only because of the categories they were given: the screens tell them, so an empty list is explained
+  let hidden_by_category = 0;
+  if (scopeIds !== null) {
+    const h = await q1<any>(pool, `SELECT COUNT(*) n FROM products WHERE distributor_id = ? AND deleted_at IS NULL AND is_active = 1 AND review_status = 'approved'${own.sql} AND NOT (${scopeIds.length ? 'category_id IN (?) OR category_id IS NULL' : 'category_id IS NULL'})`,
+      [distributorId, ...own.args, ...(scopeIds.length ? [scopeIds] : [])]);
+    hidden_by_category = Number(h?.n ?? 0);
+  }
+  return { products, categories, hidden_by_category };
 }
 
 /**
