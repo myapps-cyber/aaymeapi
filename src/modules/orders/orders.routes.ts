@@ -13,7 +13,7 @@ import { reservedByProduct } from '../inventory/inventory.service';
 import { displayName } from '../catalog/catalog.routes';
 import { changeStock, loadTiers } from '../catalog/stock';
 import { loadRules, resolvePrice } from '../pricing/resolver';
-import { allowedCategoryIds, audienceClause, categoryClause } from '../catalog/scope';
+import { allowedCategoryIds, audienceClause, categoryClause, productsNotShared } from '../catalog/scope';
 import { earnCommission, snapshotFor } from '../commission/commission.service';
 import { postLedger } from '../ledger/ledger.service';
 import { storeAccess } from '../retailers/access';
@@ -71,6 +71,7 @@ orderRouter.post('/', requireRole('retailer'), asyncHandler(async (req, res) => 
     const ids = [...new Set(b.items.map((i) => i.product_id))];
     if (ids.length !== b.items.length) throw new AppError(400, 'DUPLICATE_ITEM', 'Each product may appear once');
     // a retailer given categories can only buy products of those categories; everything else is "unavailable" to them
+    if (await productsNotShared(c, retailerId, b.distributor_id)) throw new AppError(403, 'PRODUCTS_NOT_SHARED', 'This distributor has not shared its products with you yet');
     const scope = categoryClause(await allowedCategoryIds(c, retailerId, b.distributor_id));
     const own = audienceClause(retailerId);          // a product kept for other retailers is unavailable to this one
     const products = await q<any>(c, `SELECT * FROM products WHERE id IN (?) AND distributor_id = ? AND deleted_at IS NULL AND is_active = 1 AND review_status = 'approved'${scope.sql}${own.sql} ORDER BY id FOR UPDATE`, [ids, b.distributor_id, ...scope.args, ...own.args]);   // locked: parallel orders for the same product queue up here

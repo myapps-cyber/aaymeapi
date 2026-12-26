@@ -16,7 +16,7 @@ import { fetchRemoteImage, RemoteImageError } from '../../services/remoteImage';
 import { idsToNames, listVersions, syncProduct } from './governance';
 import { reservedByProduct } from '../inventory/inventory.service';
 import { effectiveTable, loadRules } from '../pricing/resolver';
-import { allowedCategoryIds, assertCategoryAllowed, audienceClause, categoryClause, listableCategories } from './scope';
+import { allowedCategoryIds, assertCategoryAllowed, audienceClause, categoryClause, listableCategories, productsNotShared } from './scope';
 
 export const catalogRouter = Router();
 catalogRouter.use(authenticate);
@@ -82,6 +82,8 @@ export async function presentProducts(c: Conn, rows: any[]) {
 
 /** What a retailer may see of a distributor's catalog: active, not deleted; searchable. */
 export async function storefrontProducts(distributorId: number, opts: { q?: string; category?: string; id?: number; ids?: number[]; limit?: number; offset?: number; retailerId?: number } = {}) {
+  // the distributor keeps its whole list from this retailer: nothing to show, and the screens say why
+  if (opts.retailerId && await productsNotShared(pool, opts.retailerId, distributorId)) return { products: [] as any[], categories: [] as string[], total: 0, hidden_by_category: 0, not_shared: true };
   const where = ['distributor_id = ?', 'deleted_at IS NULL', 'is_active = 1', "review_status = 'approved'"];
   const args: unknown[] = [distributorId];
   if (opts.id) { where.push('id = ?'); args.push(opts.id); }    // one product, for its own page (the same visibility rules apply)
@@ -107,7 +109,7 @@ export async function storefrontProducts(distributorId: number, opts: { q?: stri
       [distributorId, ...own.args, ...(scopeIds.length ? [scopeIds] : [])]);
     hidden_by_category = Number(h?.n ?? 0);
   }
-  return { products, categories, total, hidden_by_category };
+  return { products, categories, total, hidden_by_category, not_shared: false };
 }
 
 /**

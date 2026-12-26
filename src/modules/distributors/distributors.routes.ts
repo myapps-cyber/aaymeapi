@@ -12,7 +12,7 @@ import { notifyUsers } from '../../services/notify';
 import { AppError, asyncHandler, notFound } from '../../utils/errors';
 import { assertPermission, assertSubscriptionActive, loadDistributor } from './subscription';
 import { mergeSocial, parseSocial, socialInput } from './social';
-import { categoryNames, distributorCategoryIds, listableCategories, retailerCategoryIds, validateCategoryChoice } from '../catalog/scope';
+import { categoryNames, distributorCategoryIds, listableCategories, productsNotShared, retailerCategoryIds, validateCategoryChoice } from '../catalog/scope';
 
 export const distributorRouter = Router();
 distributorRouter.use(authenticate);
@@ -226,6 +226,9 @@ distributorRouter.post('/retailer-accounts', requireRole('distributor', 'employe
     managed_by_id: z.number().int().positive().optional(),
     // the categories this retailer may see prices for and order from (required when the distributor has categories set up)
     category_ids: z.array(z.number().int().positive()).max(30).optional(),
+    // A new retailer sees NO products until the distributor opens them: either choose categories here, or send show_products: true
+    // (everything) now or later (PUT /retailers/:id/products-visibility).
+    show_products: z.boolean().optional(),
   }).parse(req.body);
   const actor = req.auth!.userId;
   const distributorId = req.auth!.distributorId!;
@@ -233,6 +236,7 @@ distributorRouter.post('/retailer-accounts', requireRole('distributor', 'employe
   const offered = await distributorCategoryIds(pool, distributorId);
   // adding a retailer by hand needs no category: with none, the retailer sees everything this distributor sells (categories can still be set later)
   const categories = await validateCategoryChoice(pool, b.category_ids ?? [], offered);
+  const productsHidden = !(b.show_products ?? categories.length > 0);
 
   let managedBy: number | null = null;
   if (req.auth!.role === 'employee') {
@@ -255,7 +259,7 @@ distributorRouter.post('/retailer-accounts', requireRole('distributor', 'employe
       const u = await exec(c, "INSERT INTO users (role, phone, email, name, password_hash, created_by, managed_by_id) VALUES ('retailer',?,?,?,?,?,?)", [b.phone, b.email ?? null, b.name, hash, actor, managedBy]);
       await exec(c, 'INSERT INTO retailer_profiles (user_id, shop_name, pincode, address, gst_no) VALUES (?,?,?,?,?)', [u.insertId, b.shop_name, b.pincode, b.address ?? null, b.gst_no ?? null]);
       // brought in by this distributor: connected straight away, and their first (pinned) supplier
-      await exec(c, "INSERT INTO retailer_distributor_relations (retailer_id, distributor_id, is_primary, status, requested_by) VALUES (?,?,1,'active','distributor')", [u.insertId, distributorId]);
+      await exec(c, "INSERT INTO retailer_distributor_relations (retailer_id, distributor_id, is_primary, status, requested_by, products_hidden) VALUES (?,?,1,'active','distributor',?)", [u.insertId, distributorId, productsHidden ? 1 : 0]);
       if (categories.length) await exec(c, 'INSERT INTO retailer_categories (retailer_id, category_id) VALUES ?', [categories.map((x) => [u.insertId, x])]);
       return u.insertId as number;
     });
@@ -264,7 +268,7 @@ distributorRouter.post('/retailer-accounts', requireRole('distributor', 'employe
     throw e;
   }
   await audit(actor, 'retailer.create', 'user', id, { phone: b.phone, distributor_id: distributorId, managed_by_id: managedBy });
-  res.status(201).json({ id, phone: b.phone, name: b.name, shop_name: b.shop_name, managed_by_id: managedBy, category_ids: categories });
+  res.status(201).json({ id, phone: b.phone, name: b.name, shop_name: b.shop_name, managed_by_id: managedBy, category_ids: categories, products_hidden: productsHidden });
 }));
 
 // Ask an existing retailer (by phone) to become a customer. Nothing is shared or posted until THEY accept.
@@ -288,7 +292,7 @@ distributorRouter.get('/retailers', requireRole('distributor', 'employee'), asyn
   const { mine } = z.object({ mine: z.enum(['0', '1']).default('0') }).parse(req.query);
   const onlyMine = mine === '1' && req.auth!.role === 'employee';
   const rows = await q<any>(pool, `
-    SELECT u.id, u.name, u.phone, rp.shop_name, rp.pincode, rdr.is_primary, rdr.balance_due_paise, rdr.credit_limit_paise, rdr.credit_days,
+    SELECT u.id, u.name, u.phone, rp.shop_name, rp.pincode, rdr.is_primary, rdr.products_hidden, rdr.balance_due_paise, rdr.credit_limit_paise, rdr.credit_days,
       u.created_by, u.managed_by_id, mb.name managed_by_name,
       (SELECT GROUP_CONCAT(c.name ORDER BY c.name SEPARATOR ', ') FROM retailer_categories rc JOIN categories c ON c.id = rc.category_id WHERE rc.retailer_id = u.id) category_names
     FROM retailer_distributor_relations rdr JOIN users u ON u.id = rdr.retailer_id
@@ -299,7 +303,19 @@ distributorRouter.get('/retailers', requireRole('distributor', 'employee'), asyn
   const pending = await q<any>(pool, `
     SELECT u.id, u.phone FROM retailer_distributor_relations rdr JOIN users u ON u.id = rdr.retailer_id
     WHERE rdr.distributor_id = ? AND rdr.status = 'pending' AND rdr.requested_by = 'distributor'`, [req.auth!.distributorId]);
-  res.json({ retailers: rows, pending });
+  res.json({ retailers: rows.map((r) => ({ ...r, products_hidden: !!r.products_hidden })), pending });
+}));
+
+// Show a retailer none of this distributor's products (visible: false), or open them again (visible: true: the retailer's categories,
+// if any, still apply; with none they see everything). Only for this distributor's own retailers; a team member may not change it.
+distributorRouter.put('/retailers/:retailerId/products-visibility', requireRole('distributor'), asyncHandler(async (req, res) => {
+  const { visible } = z.object({ visible: z.boolean() }).parse(req.body);
+  const d = req.auth!.userId; const rid = idParam(req, 'retailerId');
+  const r = await exec(pool, "UPDATE retailer_distributor_relations SET products_hidden = ? WHERE retailer_id = ? AND distributor_id = ? AND status = 'active'", [visible ? 0 : 1, rid, d]);
+  if (!r.affectedRows && !(await q1(pool, "SELECT 1 FROM retailer_distributor_relations WHERE retailer_id = ? AND distributor_id = ? AND status = 'active'", [rid, d]))) throw notFound('Retailer');
+  await audit(d, visible ? 'retailer.products_shown' : 'retailer.products_hidden', 'user', rid);
+  notifyUsers([rid], visible ? 'Products available' : 'Products hidden', visible ? 'Your distributor has opened its product list for you.' : 'Your distributor has paused its product list for you.', { type: 'link' });
+  res.json({ retailer_id: rid, products_hidden: !visible });
 }));
 
 // Put many of this distributor's retailers under another team member (or back under the distributor with employee_id null):
@@ -333,6 +349,8 @@ distributorRouter.put('/retailers/:retailerId/categories', requireRole('distribu
   await withTx(async (c) => {
     await exec(c, 'DELETE FROM retailer_categories WHERE retailer_id = ?', [rid]);
     if (cats.length) await exec(c, 'INSERT INTO retailer_categories (retailer_id, category_id) VALUES ?', [cats.map((x) => [rid, x])]);
+    // choosing categories for a retailer is choosing what to show them, so a hidden list opens (to those categories)
+    if (cats.length) await exec(c, 'UPDATE retailer_distributor_relations SET products_hidden = 0 WHERE retailer_id = ? AND distributor_id = ?', [rid, d]);
   });
   await audit(d, 'retailer.categories', 'user', rid, { category_ids: cats });
   res.json({ retailer_id: rid, category_ids: cats });
@@ -344,7 +362,7 @@ distributorRouter.get('/retailers/:retailerId/categories', requireRole('distribu
   // what can be offered: the distributor's categories with their sub-categories, or every active category when they were not limited to some
   const limited = await listableCategories(pool, d);
   const offered = limited ?? await q<any>(pool, "SELECT id, parent_id, name, status FROM categories WHERE status <> 'retired' ORDER BY sort_order, name");
-  res.json({ categories: await categoryNames(pool, await retailerCategoryIds(pool, rid)), offered, restricted: limited !== null });
+  res.json({ categories: await categoryNames(pool, await retailerCategoryIds(pool, rid)), offered, restricted: limited !== null, products_hidden: await productsNotShared(pool, rid, d) });
 }));
 
 distributorRouter.delete('/retailers/:retailerId', requireRole('distributor'), asyncHandler(async (req, res) => {

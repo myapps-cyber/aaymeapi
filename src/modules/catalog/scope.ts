@@ -45,6 +45,15 @@ export async function allowedCategoryIds(c: Conn, retailerId: number, distributo
   return [...allowed];
 }
 
+/**
+ * The distributor has chosen to show this retailer no products at all (the link's products_hidden switch). It beats the category rules:
+ * even uncategorised products stay hidden, and the retailer cannot price or order anything from this distributor.
+ */
+export async function productsNotShared(c: Conn, retailerId: number, distributorId: number): Promise<boolean> {
+  const r = await q1<{ products_hidden: number }>(c, "SELECT products_hidden FROM retailer_distributor_relations WHERE retailer_id = ? AND distributor_id = ? AND status = 'active'", [retailerId, distributorId]);
+  return !!r?.products_hidden;
+}
+
 /** SQL for a product alias, and its arguments. `ids` null adds nothing. */
 export function categoryClause(ids: number[] | null, column = 'category_id'): { sql: string; args: unknown[] } {
   if (ids === null) return { sql: '', args: [] };

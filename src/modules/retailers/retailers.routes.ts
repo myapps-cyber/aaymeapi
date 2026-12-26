@@ -10,7 +10,7 @@ import { fromPaise } from '../../utils/money';
 import { storefrontProducts } from '../catalog/catalog.routes';
 import { nearbyDistributors, storeAccess } from './access';
 import { DEFAULT_PERMISSIONS } from '../distributors/subscription';
-import { allowedCategoryIds, audienceClause, categoryClause } from '../catalog/scope';
+import { allowedCategoryIds, audienceClause, categoryClause, productsNotShared } from '../catalog/scope';
 import { toCsv } from '../../utils/tabular';
 import { parseSocial } from '../distributors/social';
 
@@ -61,6 +61,7 @@ retailerRouter.get('/stores', asyncHandler(async (req, res) => {
 }));
 
 const countProducts = async (distributorId: number, retailerId: number) => {
+  if (await productsNotShared(pool, retailerId, distributorId)) return 0;
   const scope = categoryClause(await allowedCategoryIds(pool, retailerId, distributorId));
   const own = audienceClause(retailerId);
   return Number((await q1<any>(pool, `SELECT COUNT(*) n FROM products WHERE distributor_id = ? AND deleted_at IS NULL AND is_active = 1 AND review_status = 'approved'${scope.sql}${own.sql}`, [distributorId, ...scope.args, ...own.args]))!.n);
