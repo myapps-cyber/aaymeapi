@@ -1,5 +1,6 @@
 import { NEAR_METRES } from '../field/field.routes';
 import { hashPassword } from '../../utils/password';
+import { ALL_STATES, ZONES, zoneOfState } from '../../utils/indiaZones';
 import { Router } from 'express';
 import { newPassword } from '../../utils/passwordPolicy';
 import { z } from 'zod';
@@ -267,9 +268,13 @@ const presentStaff = (r: any) => {
   return {
     id: r.id, name: r.name, phone: r.phone, email: r.email, is_active: !!r.is_active, actions: p.actions, grantable: p.grantable,
     role_id: r.role_id ?? null, role_name: r.role_name ?? null, created_at: r.created_at, distributors_created: Number(r.distributors_created ?? 0),
+    state: r.territory_state ?? null, district: r.territory_district ?? null, zone: zoneOfState(r.territory_state),
   };
 };
-const STAFF_SELECT = `SELECT u.id, u.name, u.phone, u.email, u.is_active, u.staff_permissions, u.role_id, u.created_at,
+// State must be a real Indian state/UT; district is free text (there are 700+) but tidied so filters match.
+const stateField = z.string().trim().refine((s) => ALL_STATES.includes(s), 'Choose a state from the list');
+const districtField = z.string().trim().max(80).transform((s) => s.replace(/\s+/g, ' '));
+const STAFF_SELECT = `SELECT u.id, u.name, u.phone, u.email, u.is_active, u.staff_permissions, u.role_id, u.created_at, u.territory_state, u.territory_district,
   ro.name role_name, ro.actions role_actions, ro.grantable role_grantable,
   (SELECT COUNT(*) FROM users d WHERE d.created_by = u.id AND d.role = 'distributor') distributors_created
   FROM users u LEFT JOIN roles ro ON ro.id = u.role_id`;
@@ -337,9 +342,21 @@ adminRouter.delete('/roles/:id', asyncHandler(async (req, res) => {
   res.status(204).end();
 }));
 
-adminRouter.get('/staff', asyncHandler(async (_req, res) => {
-  const rows = await q<any>(pool, `${STAFF_SELECT} WHERE u.role = 'company_employee' ORDER BY u.id DESC`);
-  res.json({ action_catalog: STAFF_ACTIONS, grant_catalog: PERMISSION_CATALOG, staff: rows.map(presentStaff) });
+// Optional filters: ?zone=North&state=Haryana&district=Yamunanagar. "unset" matches employees with no territory yet.
+adminRouter.get('/staff', asyncHandler(async (req, res) => {
+  const f = z.object({ zone: z.string().max(40).optional(), state: z.string().max(60).optional(), district: z.string().max(80).optional() }).parse(req.query);
+  const where = ["u.role = 'company_employee'"]; const args: unknown[] = [];
+  if (f.zone === 'unset' || f.state === 'unset') where.push('u.territory_state IS NULL');
+  else {
+    if (f.zone) { const z0 = ZONES.find((x) => x.zone === f.zone); where.push(z0 ? 'u.territory_state IN (?)' : '1 = 0'); if (z0) args.push(z0.states); }
+    if (f.state) { where.push('u.territory_state = ?'); args.push(f.state); }
+  }
+  if (f.district === 'unset') where.push('u.territory_district IS NULL');
+  else if (f.district) { where.push('u.territory_district = ?'); args.push(f.district); }
+  const rows = await q<any>(pool, `${STAFF_SELECT} WHERE ${where.join(' AND ')} ORDER BY u.id DESC`, args);
+  // districts that exist among all employees, so the filter only offers real choices
+  const districts = await q<any>(pool, "SELECT DISTINCT territory_state state, territory_district district FROM users WHERE role = 'company_employee' AND territory_district IS NOT NULL ORDER BY territory_state, territory_district");
+  res.json({ action_catalog: STAFF_ACTIONS, grant_catalog: PERMISSION_CATALOG, zones: ZONES, districts, staff: rows.map(presentStaff) });
 }));
 
 adminRouter.post('/staff', asyncHandler(async (req, res) => {
@@ -348,7 +365,9 @@ adminRouter.post('/staff', asyncHandler(async (req, res) => {
     email: z.string().trim().toLowerCase().email().max(190).optional(),
     actions: z.array(z.string()).max(50).default([]), grantable: z.array(z.string()).max(50).default([]),
     role_id: z.number().int().positive().nullable().optional(),
+    state: stateField.optional(), district: districtField.optional(),
   }).parse(req.body);
+  if (b.district && !b.state) throw new AppError(400, 'STATE_REQUIRED', 'Choose the state before the district');
   const perms = { actions: cleanActions(b.actions), grantable: cleanGrantable(b.grantable) };
   if (b.role_id && !(await q1(pool, 'SELECT id FROM roles WHERE id = ?', [b.role_id]))) throw new AppError(400, 'BAD_ROLE', 'Unknown role');
   const hash = await hashPassword(b.password);
@@ -356,8 +375,8 @@ adminRouter.post('/staff', asyncHandler(async (req, res) => {
   try {
     id = await withTx(async (c) => {
       await assertIdentityFree(c, b.phone, b.email);
-      const r = await exec(c, "INSERT INTO users (role, phone, email, name, password_hash, created_by, staff_permissions, role_id) VALUES ('company_employee',?,?,?,?,?,?,?)", [
-        b.phone, b.email ?? null, b.name, hash, req.auth!.userId, JSON.stringify(perms), b.role_id ?? null,
+      const r = await exec(c, "INSERT INTO users (role, phone, email, name, password_hash, created_by, staff_permissions, role_id, territory_state, territory_district) VALUES ('company_employee',?,?,?,?,?,?,?,?,?)", [
+        b.phone, b.email ?? null, b.name, hash, req.auth!.userId, JSON.stringify(perms), b.role_id ?? null, b.state ?? null, b.district || null,
       ]);
       return r.insertId as number;
     });
@@ -372,6 +391,7 @@ adminRouter.put('/staff/:id', asyncHandler(async (req, res) => {
     actions: z.array(z.string()).max(50).optional(), grantable: z.array(z.string()).max(50).optional(),
     role_id: z.number().int().positive().nullable().optional(),
     password: newPassword.optional(),
+    state: stateField.nullable().optional(), district: districtField.nullable().optional(),
   }).refine((v) => Object.keys(v).length > 0, 'Nothing to change').parse(req.body);
   const id = idParam(req);
   const cur = await q1<any>(pool, `${STAFF_SELECT} WHERE u.id = ? AND u.role = 'company_employee'`, [id]);
@@ -387,8 +407,13 @@ adminRouter.put('/staff/:id', asyncHandler(async (req, res) => {
   else if (b.actions || b.grantable) { roleId = null; perms = was; }
   if (b.actions || b.grantable) perms = { actions: b.actions ? cleanActions(b.actions) : perms.actions, grantable: b.grantable ? cleanGrantable(b.grantable) : perms.grantable };
 
-  await exec(pool, 'UPDATE users SET name = COALESCE(?, name), is_active = COALESCE(?, is_active), staff_permissions = ?, role_id = ?, password_hash = COALESCE(?, password_hash) WHERE id = ?', [
-    b.name ?? null, b.is_active === undefined ? null : b.is_active ? 1 : 0, JSON.stringify(perms), roleId, b.password ? await hashPassword(b.password) : null, id,
+  // Territory: leaving the fields out keeps them; null clears them; clearing the state clears the district too.
+  let tState: string | null = cur.territory_state ?? null; let tDistrict: string | null = cur.territory_district ?? null;
+  if (b.state !== undefined) { tState = b.state; if (b.state !== cur.territory_state) tDistrict = null; }
+  if (b.district !== undefined) tDistrict = b.district || null;
+  if (tDistrict && !tState) throw new AppError(400, 'STATE_REQUIRED', 'Choose the state before the district');
+  await exec(pool, 'UPDATE users SET name = COALESCE(?, name), is_active = COALESCE(?, is_active), staff_permissions = ?, role_id = ?, password_hash = COALESCE(?, password_hash), territory_state = ?, territory_district = ? WHERE id = ?', [
+    b.name ?? null, b.is_active === undefined ? null : b.is_active ? 1 : 0, JSON.stringify(perms), roleId, b.password ? await hashPassword(b.password) : null, tState, tDistrict, id,
   ]);
   // a switched-off person, or a new password, ends their sessions at once
   if (b.is_active === false || b.password) await exec(pool, 'UPDATE refresh_tokens SET revoked_at = UTC_TIMESTAMP() WHERE user_id = ? AND revoked_at IS NULL', [id]);
