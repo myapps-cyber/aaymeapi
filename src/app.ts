@@ -35,6 +35,7 @@ import { collectionsRouter } from './modules/collections/collections.routes';
 import { returnsRouter } from './modules/returns/returns.routes';
 import { catalogRouter } from './modules/catalog/catalog.routes';
 import { distributorRouter } from './modules/distributors/distributors.routes';
+import { freelancerRouter } from './modules/freelancer/freelancer.routes';
 import { ledgerRouter } from './modules/ledger/ledger.routes';
 import { orderRouter } from './modules/orders/orders.routes';
 import { retailerRouter } from './modules/retailers/retailers.routes';
@@ -110,6 +111,7 @@ export function createApp() {
   app.use('/api/v1/cron', cronRouter);   // scheduled jobs on serverless (Vercel cron, CRON_SECRET)
   app.use('/api/v1/auth', authRouter);
   app.use('/api/v1/distributor', distributorRouter);
+  app.use('/api/v1/freelancer', freelancerRouter);                    // a freelancer distributor's own area: retailers brought in and what they earned
   app.use('/api/v1/catalog', catalogRouter);
   app.use('/api/v1/public', publicRouter); // the public shop window: no login
   app.use('/api/v1/store-helper', storeHelperRouter);                 // pictures for a retailer's store, by whoever onboarded / looks after them

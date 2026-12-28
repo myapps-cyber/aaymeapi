@@ -65,8 +65,8 @@ describe('who may put up pictures for a retailer', () => {
     expect(row.photo_by).toBe(emp.id);
     const view = (await request(app).get(`/api/v1/store-helper/${shop.id}`).set(auth(d.token)).expect(200)).body;
     expect(view.store.photos).toHaveLength(3);
-    await send(`/${shop.id}/photo`, d.token).expect(201);
-    await send(`/${shop.id}/photo`, d.token).expect(409);   // at most 4
+    for (let i = 0; i < 5; i++) await send(`/${shop.id}/photo`, d.token).expect(201);   // up to 8 in all
+    await send(`/${shop.id}/photo`, d.token).expect(409);   // at most 8
   });
 
   it('nobody else: another employee of the same distributor, another distributor, another company employee', async () => {

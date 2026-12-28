@@ -28,9 +28,9 @@ async function save(img: { bytes: Buffer; mime: keyof typeof EXT }) {
 }
 const drop = (key: string | null, mime: string | null) => (key && mime ? storage.remove(`${key}.${EXT[mime as keyof typeof EXT]}`).catch(() => {}) : Promise.resolve());
 
-// ---- shop photos: up to 4 (front, inside, counter...), shown as a banner at the top of the store.
+// ---- shop photos: up to 8 (front, inside, counter...), shown as a slider at the top of the store.
 // The first one is the cover, also kept in retailer_stores.photo_key for places where only one fits.
-export const MAX_SHOP_PHOTOS = 4;
+export const MAX_SHOP_PHOTOS = 8;
 export async function shopPhotos(retailerId: number) {
   return (await q<any>(pool, 'SELECT id, file_key FROM store_shop_photos WHERE retailer_id = ? ORDER BY position, id', [retailerId])).map((p) => ({ id: p.id, url: mediaPath(p.file_key)! }));
 }

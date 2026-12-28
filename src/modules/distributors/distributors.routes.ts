@@ -22,6 +22,7 @@ const publicProfile = (d: any) => ({
   bank_account_details: d.bank_account_details ? JSON.parse(d.bank_account_details) : null,
   permissions: d.permissions, commission_rate_bps: d.commission_rate_bps, subscription_ends_at: d.subscription_ends_at,
   social_links: parseSocial(d.social_links), review_required: !!d.review_required,
+  is_freelancer: !!d.is_freelancer, freelancer_commission_percent: d.is_freelancer ? Number(d.freelancer_commission_bps ?? 0) / 100 : null,
 });
 
 distributorRouter.get('/me', requireRole('distributor', 'employee'), asyncHandler(async (req, res) => {
@@ -236,7 +237,9 @@ distributorRouter.post('/retailer-accounts', requireRole('distributor', 'employe
   const offered = await distributorCategoryIds(pool, distributorId);
   // adding a retailer by hand needs no category: with none, the retailer sees everything this distributor sells (categories can still be set later)
   const categories = await validateCategoryChoice(pool, b.category_ids ?? [], offered);
-  const productsHidden = !(b.show_products ?? categories.length > 0);
+  // a freelancer has no products to show, and its retailers order from other distributors: the link is just "brought in by"
+  const freelancer = !!(await loadDistributor(pool, distributorId)).is_freelancer;
+  const productsHidden = freelancer || !(b.show_products ?? categories.length > 0);
 
   let managedBy: number | null = null;
   if (req.auth!.role === 'employee') {
@@ -259,7 +262,7 @@ distributorRouter.post('/retailer-accounts', requireRole('distributor', 'employe
       const u = await exec(c, "INSERT INTO users (role, phone, email, name, password_hash, created_by, managed_by_id) VALUES ('retailer',?,?,?,?,?,?)", [b.phone, b.email ?? null, b.name, hash, actor, managedBy]);
       await exec(c, 'INSERT INTO retailer_profiles (user_id, shop_name, pincode, address, gst_no) VALUES (?,?,?,?,?)', [u.insertId, b.shop_name, b.pincode, b.address ?? null, b.gst_no ?? null]);
       // brought in by this distributor: connected straight away, and their first (pinned) supplier
-      await exec(c, "INSERT INTO retailer_distributor_relations (retailer_id, distributor_id, is_primary, status, requested_by, products_hidden) VALUES (?,?,1,'active','distributor',?)", [u.insertId, distributorId, productsHidden ? 1 : 0]);
+      await exec(c, "INSERT INTO retailer_distributor_relations (retailer_id, distributor_id, is_primary, status, requested_by, products_hidden) VALUES (?,?,?,'active','distributor',?)", [u.insertId, distributorId, freelancer ? 0 : 1, productsHidden ? 1 : 0]);
       if (categories.length) await exec(c, 'INSERT INTO retailer_categories (retailer_id, category_id) VALUES ?', [categories.map((x) => [u.insertId, x])]);
       return u.insertId as number;
     });

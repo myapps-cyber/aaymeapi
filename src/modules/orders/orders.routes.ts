@@ -15,6 +15,7 @@ import { changeStock, loadTiers } from '../catalog/stock';
 import { loadRules, resolvePrice } from '../pricing/resolver';
 import { allowedCategoryIds, audienceClause, categoryClause, productsNotShared } from '../catalog/scope';
 import { earnCommission, snapshotFor } from '../commission/commission.service';
+import { earnFreelancerCommission } from '../freelancer/freelancer.service';
 import { postLedger } from '../ledger/ledger.service';
 import { storeAccess } from '../retailers/access';
 import { milestoneRouter } from './milestones.routes';
@@ -283,7 +284,7 @@ orderRouter.post('/:id/transition', asyncHandler(async (req, res) => {
 
     await exec(c, 'UPDATE orders SET status = ? WHERE id = ?', [to, o.id]);
     await exec(c, 'INSERT INTO order_events (order_id, from_status, to_status, actor_id) VALUES (?,?,?,?)', [o.id, o.status, to, a.userId]);
-    if (to === 'delivered') await earnCommission(c, o.id);
+    if (to === 'delivered') { await earnCommission(c, o.id); await earnFreelancerCommission(c, o.id); }
     return q1<any>(c, 'SELECT * FROM orders WHERE id = ?', [o.id]);
   });
   const label = to.replace(/_/g, ' ');

@@ -1,6 +1,7 @@
 import { NEAR_METRES } from '../field/field.routes';
 import { hashPassword } from '../../utils/password';
 import { ALL_STATES, ZONES, zoneOfState } from '../../utils/indiaZones';
+import { anonymiseUser } from '../account/anonymise';
 import { Router } from 'express';
 import { newPassword } from '../../utils/passwordPolicy';
 import { z } from 'zod';
@@ -22,6 +23,7 @@ import { adminCatalogRouter } from '../catalog/admin.catalog.routes';
 import { adminCommissionRouter } from '../commission/commission.routes';
 import { adminNetworkRouter } from '../network/network.routes';
 import { adminIncentivesRouter } from '../incentives/incentives.routes';
+import { adminFreelancerRouter } from '../freelancer/freelancer.routes';
 import { adminBusinessRouter } from '../business/business.routes';
 import { cleanActions, cleanGrantable, effectivePermissions, parseStaffPermissions, STAFF_ACTIONS } from '../staff/permissions';
 import { assertIdentityFree, commissionReport, dupToConflict, listDistributors } from '../staff/staff.service';
@@ -34,6 +36,7 @@ adminRouter.use(adminReportsRouter);
 adminRouter.use(adminCatalogRouter);
 adminRouter.use(adminCommissionRouter);
 adminRouter.use(adminBusinessRouter);   // /business/*: business network admin (hierarchy, listings, promotions, disputes, fraud, reports)
+adminRouter.use(adminFreelancerRouter); // /freelancers: freelancer distributors (open, list, set the commission)
 adminRouter.use(adminIncentivesRouter); // /incentives/*: partner incentives (settings, ledger, dues, payouts)
 adminRouter.use(adminNetworkRouter);    // /network/*: customer network commission (rates, dues, payouts, ownership)
 adminRouter.use(adminOnboardingRouter);
@@ -184,6 +187,27 @@ adminRouter.post('/users/:id/status', asyncHandler(async (req, res) => {
   invalidateUser(id); invalidateAllUsers();
   await audit(req.auth!.userId, is_active ? 'admin.user_restored' : 'admin.user_suspended', 'user', id, { reason });
   res.json({ id, is_active });
+}));
+
+// Delete a user. It is an ANONYMISATION, the same as "delete my account": name, phone, email and password go (so the phone and email can be
+// registered again), the person is signed out everywhere, and orders and ledger rows stay, now pointing to "Deleted user". It cannot be
+// undone, so the admin types their own password. Refused for admins, for yourself, and (like self-delete) while money is owed or orders are open.
+adminRouter.delete('/users/:id', asyncHandler(async (req, res) => {
+  const { password } = z.object({ password: z.string().min(1).max(100) }).parse(req.body);
+  const id = idParam(req);
+  if (id === req.auth!.userId) throw new AppError(409, 'SELF', 'You cannot delete your own account here');
+  const me = await q1<any>(pool, 'SELECT password_hash FROM users WHERE id = ?', [req.auth!.userId]);
+  if (!me || !(await bcrypt.compare(password, me.password_hash))) throw new AppError(401, 'BAD_CREDENTIALS', 'Wrong password');
+  const u = await q1<any>(pool, 'SELECT id, role, name, phone FROM users WHERE id = ?', [id]);
+  if (!u) throw new AppError(404, 'NOT_FOUND', 'User not found');
+  if (u.role === 'admin') throw new AppError(403, 'FORBIDDEN', 'Admin accounts are managed outside the console');
+  if (u.name === 'Deleted user') throw new AppError(409, 'ALREADY_DELETED', 'This user is already deleted');
+  await withTx((c) => anonymiseUser(c, id, u.role));
+  // a deleted distributor takes its employees' sessions with it (the account code switched them off already)
+  if (u.role === 'distributor') await exec(pool, 'UPDATE refresh_tokens SET revoked_at = UTC_TIMESTAMP() WHERE revoked_at IS NULL AND user_id IN (SELECT id FROM users WHERE owner_distributor_id = ?)', [id]);
+  invalidateUser(id); invalidateAllUsers();
+  await audit(req.auth!.userId, 'admin.user_deleted', 'user', id, { role: u.role, was: u.name });
+  res.status(204).end();
 }));
 
 // ---- edit anyone below the admin: company employee, distributor, distributor employee, retailer ----

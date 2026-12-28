@@ -33,7 +33,7 @@ retailerRouter.get('/stores', asyncHandler(async (req, res) => {
   const linked = await q<any>(pool, `
     SELECT dp.user_id id, dp.business_name, dp.city, dp.permissions, dp.social_links, rdr.is_primary, rdr.requested_by, rdr.balance_due_paise, rdr.credit_limit_paise, rdr.credit_days
     FROM retailer_distributor_relations rdr JOIN distributor_profiles dp ON dp.user_id = rdr.distributor_id
-    WHERE rdr.retailer_id = ? AND rdr.status = 'active' AND ${ACTIVE} ORDER BY rdr.is_primary DESC, rdr.id`, [retailerId]);
+    WHERE rdr.retailer_id = ? AND rdr.status = 'active' AND dp.is_freelancer = 0 AND ${ACTIVE} ORDER BY rdr.is_primary DESC, rdr.id`, [retailerId]);
 
   const card = (r: any) => {
     const perms = { ...DEFAULT_PERMISSIONS, ...JSON.parse(r.permissions) };
@@ -115,7 +115,7 @@ retailerRouter.get('/distributors', asyncHandler(async (req, res) => {
   const rows = await q<any>(pool, `
     SELECT dp.user_id id, dp.business_name, rdr.is_primary, rdr.balance_due_paise
     FROM retailer_distributor_relations rdr JOIN distributor_profiles dp ON dp.user_id = rdr.distributor_id
-    WHERE rdr.retailer_id = ? AND rdr.status = 'active' ORDER BY rdr.is_primary DESC, dp.business_name`, [req.auth!.userId]);
+    WHERE rdr.retailer_id = ? AND rdr.status = 'active' AND dp.is_freelancer = 0 ORDER BY rdr.is_primary DESC, dp.business_name`, [req.auth!.userId]);
   res.json({ distributors: rows.map((r) => ({ id: r.id, business_name: r.business_name, is_primary: !!r.is_primary, balance_due: fromPaise(Number(r.balance_due_paise)) })) });
 }));
 

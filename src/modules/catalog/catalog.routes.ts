@@ -20,6 +20,12 @@ import { allowedCategoryIds, assertCategoryAllowed, audienceClause, categoryClau
 
 export const catalogRouter = Router();
 catalogRouter.use(authenticate);
+// a freelancer distributor has no catalogue: it only brings retailers in
+catalogRouter.use(asyncHandler(async (req, _res, next) => {
+  if (req.method !== 'GET' && req.auth && (req.auth.role === 'distributor' || req.auth.role === 'employee') && req.auth.distributorId
+    && (await q1<any>(pool, 'SELECT is_freelancer FROM distributor_profiles WHERE user_id = ?', [req.auth.distributorId]))?.is_freelancer) throw new AppError(403, 'FREELANCER_NO_CATALOG', 'A freelancer account does not have a product catalogue');
+  next();
+}));
 
 // ---------------------------------------------------------------------------------------------
 // Presentation

@@ -292,16 +292,19 @@ customerRouter.post('/pin', asyncHandler(async (req, res) => {
 customerRouter.post('/orders', asyncHandler(async (req, res) => {
   const b = z.object({
     retailer_id: z.number().int().positive(), items: z.array(z.object({ product_id: z.number().int().positive(), qty: z.number().int().min(1).max(1000) })).min(1).max(100),
-    payment_method: z.enum(['cod', 'upi']), address: z.string().trim().min(3).max(255), lat: z.number().min(-90).max(90).optional(), lng: z.number().min(-180).max(180).optional(), note: z.string().trim().max(300).optional(),
+    payment_method: z.enum(['cod', 'upi']), fulfilment: z.enum(['delivery', 'pickup']).default('delivery'), address: z.string().trim().min(3).max(255).optional(), lat: z.number().min(-90).max(90).optional(), lng: z.number().min(-180).max(180).optional(), note: z.string().trim().max(300).optional(),
     referral_code: z.string().trim().max(20).optional(),      // a partner shop's code from a shared offer
   }).parse(req.body);
   const me = req.auth!.userId;
   const u = (await q1<any>(pool, 'SELECT name, phone FROM users WHERE id = ?', [me]))!;
   const s = await q1<any>(pool, 'SELECT * FROM retailer_stores WHERE retailer_id = ?', [b.retailer_id]);
   if (!s || !(await storeLive(pool, s))) throw notFound('Store');
-  if (!s.delivery_enabled) throw new AppError(409, 'NO_DELIVERY', 'This store does not deliver');
+  const pickup = b.fulfilment === 'pickup';
+  if (pickup && s.pickup_enabled === 0) throw new AppError(409, 'NO_PICKUP', 'This store does not offer self pickup');
+  if (!pickup && !s.delivery_enabled) throw new AppError(409, 'NO_DELIVERY', 'This store does not deliver');
+  if (!pickup && !b.address) throw new AppError(400, 'VALIDATION', 'Invalid request', { formErrors: [], fieldErrors: { address: ['Enter the delivery address'] } });
   if (!openNow(s)) throw new AppError(409, 'STORE_CLOSED', 'This store is closed right now');
-  if (b.payment_method === 'cod' && !s.accepts_cod) throw new AppError(409, 'COD_OFF', 'This store does not take cash on delivery');
+  if (b.payment_method === 'cod' && !s.accepts_cod) throw new AppError(409, 'COD_OFF', pickup ? 'This store does not take cash at pickup' : 'This store does not take cash on delivery');
   if (b.payment_method === 'upi' && !(s.accepts_upi && s.upi_id)) throw new AppError(409, 'UPI_OFF', 'This store does not take UPI payments');
 
   const out = await withTx(async (c) => {
@@ -315,7 +318,7 @@ customerRouter.post('/orders', asyncHandler(async (req, res) => {
     const subtotal = lines.reduce((t, l) => t + Number(l.p.price_paise) * l.qty, 0);
     if (subtotal < Number(s.min_order_paise)) throw new AppError(409, 'BELOW_MINIMUM', `The minimum order here is ₹${money(s.min_order_paise)}`);
     const free = s.free_delivery_above_paise != null && subtotal >= Number(s.free_delivery_above_paise);
-    const fee = free ? 0 : Number(s.delivery_fee_paise);
+    const fee = pickup || free ? 0 : Number(s.delivery_fee_paise);
     // a customer owned by another retailer makes this a network order: the owner and the rates are fixed now, at placement
     const net = await orderSnapshot(c, me, b.retailer_id);
     // a customer of one of this shop's Sub Retailers: that Sub Retailer earns coins instead, at the rate fixed now
@@ -323,8 +326,8 @@ customerRouter.post('/orders', asyncHandler(async (req, res) => {
     // so the order gives no coins as well
     const promo = await findAttribution(c, { customerId: me, phone: u.phone, sellerId: b.retailer_id, referralCode: b.referral_code ?? null, lines: lines.map((l) => ({ product_id: Number(l.p.id), qty: l.qty, price_paise: Number(l.p.price_paise) })) });
     const coin = promo ? null : await coinSnapshot(c, me, b.retailer_id);
-    const o = await exec(c, `INSERT INTO store_orders (retailer_id, customer_id, customer_name, customer_phone, channel, status, payment_method, payment_status, subtotal_paise, delivery_fee_paise, total_paise, delivery_address, lat, lng, note, owner_retailer_id, coin_earner_id, coins_per_100)
-      VALUES (?,?,?,?,'online','placed',?,'pending',?,?,?,?,?,?,?,?,?,?)`, [b.retailer_id, me, u.name, u.phone, b.payment_method, subtotal, fee, subtotal + fee, b.address, b.lat ?? null, b.lng ?? null, b.note ?? null, net?.ownerId ?? null, coin?.earnerId ?? null, coin?.per100 ?? null]);
+    const o = await exec(c, `INSERT INTO store_orders (retailer_id, customer_id, customer_name, customer_phone, channel, fulfilment, status, payment_method, payment_status, subtotal_paise, delivery_fee_paise, total_paise, delivery_address, lat, lng, note, owner_retailer_id, coin_earner_id, coins_per_100)
+      VALUES (?,?,?,?,'online',?,'placed',?,'pending',?,?,?,?,?,?,?,?,?,?)`, [b.retailer_id, me, u.name, u.phone, b.fulfilment, b.payment_method, subtotal, fee, subtotal + fee, pickup ? null : b.address ?? null, pickup ? null : b.lat ?? null, pickup ? null : b.lng ?? null, b.note ?? null, net?.ownerId ?? null, coin?.earnerId ?? null, coin?.per100 ?? null]);
     for (const l of lines) {
       const rate = net ? net.rateOf(l.p.category) : null;
       await exec(c, `INSERT INTO store_order_items (order_id, product_id, name, unit, qty, unit_price_paise, cost_paise, line_total_paise, category, gst_rate_bps, commission_bps, owner_bps, coin_eligible)

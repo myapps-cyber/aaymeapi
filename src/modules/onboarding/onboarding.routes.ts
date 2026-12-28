@@ -15,6 +15,7 @@ import { validateCategoryChoice } from '../catalog/scope';
 import { loadStaffPermissions, requireStaffAction } from '../staff/permissions';
 import { assertIdentityFree, dupToConflict, grantCatalog, resolvePermissions } from '../staff/staff.service';
 import { companyPayment } from '../subscription/subscription.service';
+import { createFreelancer, freelancerBody } from '../freelancer/freelancer.service';
 import { afterOnboarding, completeOnboarding, OPEN, presentOnboarding } from './onboarding.service';
 
 const gst = z.string().trim().toUpperCase().regex(/^\d{2}[A-Z0-9]{13}$/, 'GSTIN must be 15 characters');
@@ -111,6 +112,16 @@ staffOnboardingRouter.post('/', requireStaffAction('create_distributors'), async
   }
   const row = (await q1<any>(pool, `${SELECT} WHERE o.id = ?`, [id]))!;
   res.status(201).json({ replayed: false, request: presentOnboarding(row, company), checkout_url: row.checkout_url });
+}));
+
+// A freelancer distributor: no plan or payment, so the account opens at once.
+staffOnboardingRouter.post('/freelancer', requireStaffAction('create_distributors'), asyncHandler(async (req, res) => {
+  const b = freelancerBody.parse(req.body);
+  // what a freelancer earns is the admin's decision: an employee opens the account at 0% and the admin sets the rate
+  const id = await createFreelancer({ ...b, commission_percent: 0 }, req.auth!.userId);
+  const admins = (await q<any>(pool, "SELECT id FROM users WHERE role = 'admin' AND is_active = 1")).map((a) => a.id);
+  notifyUsers(admins, 'Set a freelancer commission', `${b.name} was added as a freelancer. Their commission is 0% until you set it.`, { type: 'link' });
+  res.status(201).json({ id, name: b.name, phone: b.phone, is_freelancer: true, commission_percent: 0 });
 }));
 
 staffOnboardingRouter.get('/', requireStaffAction('create_distributors'), asyncHandler(async (req, res) => {

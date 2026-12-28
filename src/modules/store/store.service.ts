@@ -69,7 +69,7 @@ export function presentStore(s: any, opts: { distance?: number | null; live?: bo
     lat: s.lat == null ? null : Number(s.lat), lng: s.lng == null ? null : Number(s.lng),
     whatsapp_url: s.whatsapp_url, facebook_url: s.facebook_url, instagram_url: s.instagram_url, youtube_url: s.youtube_url,
     open_now: openNow(s), opens_at: s.opens_at ? String(s.opens_at).slice(0, 5) : null, closes_at: s.closes_at ? String(s.closes_at).slice(0, 5) : null,
-    delivery_enabled: !!s.delivery_enabled, delivery_fee: money(s.delivery_fee_paise), free_delivery_above: s.free_delivery_above_paise == null ? null : money(s.free_delivery_above_paise),
+    delivery_enabled: !!s.delivery_enabled, pickup_enabled: s.pickup_enabled == null ? true : !!s.pickup_enabled, delivery_fee: money(s.delivery_fee_paise), free_delivery_above: s.free_delivery_above_paise == null ? null : money(s.free_delivery_above_paise),
     min_order: money(s.min_order_paise), delivery_minutes: s.delivery_minutes_min ? { min: s.delivery_minutes_min, max: s.delivery_minutes_max ?? s.delivery_minutes_min } : null,
     accepts_cod: !!s.accepts_cod, accepts_upi: !!s.accepts_upi && !!s.upi_id,
     notice: s.notice_text && (!s.notice_expires_at || new Date(s.notice_expires_at).getTime() > Date.now()) ? s.notice_text : null,
@@ -85,7 +85,7 @@ export const presentProduct = (p: any) => ({
 });
 
 export const presentOrder = (o: any, items?: any[]) => ({
-  id: o.id, retailer_id: o.retailer_id, channel: o.channel, bill_no: o.bill_no, status: o.status, payment_method: o.payment_method, payment_status: o.payment_status,
+  id: o.id, retailer_id: o.retailer_id, channel: o.channel, fulfilment: o.fulfilment ?? 'delivery', bill_no: o.bill_no, status: o.status, payment_method: o.payment_method, payment_status: o.payment_status,
   subtotal: money(o.subtotal_paise), delivery_fee: money(o.delivery_fee_paise), discount: money(o.discount_paise), total: money(o.total_paise),
   customer_id: o.customer_id, customer_name: o.customer_name, customer_phone: o.customer_phone, delivery_address: o.delivery_address, note: o.note, upi_ref: o.upi_ref,
   created_at: o.created_at, store_name: o.store_name ?? undefined, item_count: o.item_count == null ? undefined : Number(o.item_count),

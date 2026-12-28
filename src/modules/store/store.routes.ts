@@ -86,7 +86,7 @@ storeRouter.put('/me', asyncHandler(async (req, res) => {
     whatsapp_url: optText(255), facebook_url: optText(255), instagram_url: optText(255), youtube_url: optText(255),
     address: optText(255), pincode: z.string().regex(/^\d{6}$/).nullable().optional(), lat: z.number().min(-90).max(90).nullable().optional(), lng: z.number().min(-180).max(180).nullable().optional(),
     opens_at: clock, closes_at: clock, open_override: z.union([z.literal(0), z.literal(1)]).nullable().optional(),
-    delivery_enabled: z.boolean().optional(), delivery_fee: z.union([z.string(), z.number()]).optional(), free_delivery_above: z.union([z.string(), z.number()]).nullable().optional(),
+    delivery_enabled: z.boolean().optional(), pickup_enabled: z.boolean().optional(), delivery_fee: z.union([z.string(), z.number()]).optional(), free_delivery_above: z.union([z.string(), z.number()]).nullable().optional(),
     min_order: z.union([z.string(), z.number()]).optional(), delivery_minutes_min: z.number().int().min(0).max(1440).nullable().optional(), delivery_minutes_max: z.number().int().min(0).max(1440).nullable().optional(),
     upi_id: z.string().trim().regex(/^[a-zA-Z0-9.\-_]{2,64}@[a-zA-Z]{2,32}$/, 'UPI id looks like name@bank').nullable().optional(), upi_payee: optText(80),
     accepts_cod: z.boolean().optional(), accepts_upi: z.boolean().optional(), is_active: z.boolean().optional(),
@@ -98,6 +98,10 @@ storeRouter.put('/me', asyncHandler(async (req, res) => {
   for (const k of ['name', 'description', 'phone', 'whatsapp_url', 'facebook_url', 'instagram_url', 'youtube_url', 'address', 'pincode', 'lat', 'lng', 'opens_at', 'closes_at', 'open_override', 'delivery_minutes_min', 'delivery_minutes_max', 'upi_id', 'upi_payee'] as const)
     if ((b as any)[k] !== undefined) put(k, (b as any)[k]);
   if (b.delivery_enabled !== undefined) put('delivery_enabled', b.delivery_enabled ? 1 : 0);
+  if (b.pickup_enabled !== undefined) put('pickup_enabled', b.pickup_enabled ? 1 : 0);
+  // a shop must offer at least one way to get the order: home delivery, pickup, or both
+  const delivers = b.delivery_enabled ?? !!s.delivery_enabled; const pickup = b.pickup_enabled ?? (s.pickup_enabled == null ? true : !!s.pickup_enabled);
+  if ((b.delivery_enabled !== undefined || b.pickup_enabled !== undefined) && !delivers && !pickup) throw new AppError(409, 'NO_FULFILMENT', 'Keep at least one option on: Home delivery or Self pickup');
   if (b.accepts_cod !== undefined) put('accepts_cod', b.accepts_cod ? 1 : 0);
   if (b.accepts_upi !== undefined) put('accepts_upi', b.accepts_upi ? 1 : 0);
   if (b.is_active !== undefined) put('is_active', b.is_active ? 1 : 0);
@@ -211,7 +215,7 @@ storeRouter.delete('/products/:id/images/:imageId', asyncHandler(async (req, res
   res.json(await removeProductPhoto(req.auth!.userId, idParam(req), idParam(req, 'imageId')));
 }));
 
-// Shop photos (up to 4) customers see as a banner at the top of the store; the first is the cover.
+// Shop photos (up to 8) customers see as a slider at the top of the store; the first is the cover.
 storeRouter.post('/me/photo', rawImage, asyncHandler(async (req, res) => {
   const s = await myStore(req);
   res.status(201).json(await addShopPhoto(s.retailer_id, req.body, req.auth!.userId));
