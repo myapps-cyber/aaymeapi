@@ -17,7 +17,7 @@ import { coinSnapshot } from '../subretail/coins.service';
 import { cancelAttribution, findAttribution, saveAttribution } from '../incentives/incentive.service';
 import { customerPromoRouter } from '../promotions/promotions.routes';
 import { codeFromReferral } from '../promotions/promo.calc';
-import { shopPhotos } from './photos';
+import { shopPhotos, storeDocuments } from './photos';
 import { addStoreCustomer, codeFromQr, distanceKm, money, openNow, presentOrder, presentProduct, presentStore, storeLive, storeQrText } from './store.service';
 import { upiUri } from '../subscription/subscription.service';
 import { currentSubscription } from '../retailerSales/retailerSales.routes';
@@ -246,6 +246,19 @@ async function storeView(id: number, w: Where) {
 }
 
 browseRouter.get('/stores/:id', asyncHandler(async (req, res) => { res.json(await storeView(idParam(req), await whereOf(req, coords.parse(req.query)))); }));
+
+/** "About us": the shop's own write-up, where and when it is open, and the pictures of its papers (GST, licence...) it chose to show. */
+browseRouter.get('/stores/:id/about', asyncHandler(async (req, res) => {
+  const id = idParam(req);
+  const s = await q1<any>(pool, 'SELECT * FROM retailer_stores WHERE retailer_id = ?', [id]);
+  if (!s || !(await storeLive(pool, s))) throw notFound('Store');
+  const p = presentStore(s);
+  res.json({
+    store: { id: p.id, name: p.name, description: p.description, about_text: s.about_text ?? null, phone: p.phone, address: p.address, pincode: p.pincode, open_now: p.open_now, opens_at: p.opens_at, closes_at: p.closes_at,
+      since: s.created_at ?? null, photos: await shopPhotos(id) },
+    documents: await storeDocuments(id),
+  });
+}));
 
 browseRouter.get('/stores/:id/products', asyncHandler(async (req, res) => {
   const id = idParam(req);

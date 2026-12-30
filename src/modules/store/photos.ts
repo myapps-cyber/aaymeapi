@@ -65,6 +65,31 @@ export async function removeShopPhoto(retailerId: number, photoId: number) {
   return syncShopCover(retailerId);
 }
 
+// ---- the shop's papers (GST certificate, licence, FSSAI...): pictures customers can open from "About us".
+export const MAX_STORE_DOCS = 10;
+export const DOC_KINDS = ['gst', 'licence', 'fssai', 'shop_act', 'pan', 'other'] as const;
+export type DocKind = (typeof DOC_KINDS)[number];
+export async function storeDocuments(retailerId: number) {
+  return (await q<any>(pool, 'SELECT id, kind, title, doc_number, file_key FROM store_documents WHERE retailer_id = ? ORDER BY position, id', [retailerId]))
+    .map((d) => ({ id: d.id, kind: d.kind as DocKind, title: d.title as string | null, number: d.doc_number as string | null, url: mediaPath(d.file_key)! }));
+}
+export async function addStoreDocument(retailerId: number, meta: { kind: DocKind; title?: string | null; number?: string | null }, body: unknown, by: number) {
+  const img = imageOf(body);
+  const n = Number((await q1<any>(pool, 'SELECT COUNT(*) n FROM store_documents WHERE retailer_id = ?', [retailerId]))!.n);
+  if (n >= MAX_STORE_DOCS) throw new AppError(409, 'TOO_MANY_IMAGES', `A shop can show at most ${MAX_STORE_DOCS} papers. Remove one first.`);
+  const key = await save(img);
+  await exec(pool, 'INSERT INTO store_documents (retailer_id, kind, title, doc_number, file_key, mime, bytes, position, uploaded_by) VALUES (?,?,?,?,?,?,?,?,?)',
+    [retailerId, meta.kind, meta.title || null, meta.number || null, key, img.mime, img.bytes.length, n, by]);
+  return { documents: await storeDocuments(retailerId) };
+}
+export async function removeStoreDocument(retailerId: number, docId: number) {
+  const d = await q1<any>(pool, 'SELECT file_key, mime FROM store_documents WHERE id = ? AND retailer_id = ?', [docId, retailerId]);
+  if (!d) throw notFound('Paper');
+  await exec(pool, 'DELETE FROM store_documents WHERE id = ?', [docId]);
+  await drop(d.file_key, d.mime);
+  return { documents: await storeDocuments(retailerId) };
+}
+
 // ---- product photos (the first is the cover, also kept in store_products.image_url)
 export async function productImages(productIds: number[]) {
   return productIds.length ? q<any>(pool, 'SELECT id, product_id, file_key FROM store_product_images WHERE product_id IN (?) ORDER BY position, id', [productIds]) : [];

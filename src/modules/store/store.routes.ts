@@ -14,7 +14,7 @@ import { storefrontProducts } from '../catalog/catalog.routes';
 import { storeAccess } from '../retailers/access';
 import { addStoreCustomer, ensureStore, money, presentOrder, presentProduct, presentStore, storeLive, storeQrText, todayIst } from './store.service';
 import { occasionsRouter } from './occasions';
-import { addProductPhoto, makeProductCover, mediaPath, productImages, rawImage, removeProductPhoto, removeShopPhoto, setOfferImage, addShopPhoto, makeShopCover, shopPhotos } from './photos';
+import { addProductPhoto, addStoreDocument, DOC_KINDS, makeProductCover, mediaPath, productImages, rawImage, removeProductPhoto, removeShopPhoto, removeStoreDocument, setOfferImage, addShopPhoto, makeShopCover, shopPhotos, storeDocuments } from './photos';
 import { upiUri } from '../subscription/subscription.service';
 import { networkRetailerRouter } from '../network/network.routes';
 import { accrueIfDue, announceAccrual, applyRefund, claimOwner } from '../network/network.service';
@@ -63,7 +63,7 @@ storeRouter.get('/me', asyncHandler(async (req, res) => {
   const s = await myStore(req);
   const live = await storeLive(pool, s);
   res.json({
-    store: { ...presentStore(s, { live }), photos: await shopPhotos(s.retailer_id), upi_id: s.upi_id, upi_payee: s.upi_payee, open_override: s.open_override, is_active: !!s.is_active, notice_text: s.notice_text ?? null, notice_expires_at: s.notice_expires_at ? new Date(s.notice_expires_at).toISOString() : null },
+    store: { ...presentStore(s, { live }), about_text: s.about_text ?? null, photos: await shopPhotos(s.retailer_id), documents: await storeDocuments(s.retailer_id), upi_id: s.upi_id, upi_payee: s.upi_payee, open_override: s.open_override, is_active: !!s.is_active, notice_text: s.notice_text ?? null, notice_expires_at: s.notice_expires_at ? new Date(s.notice_expires_at).toISOString() : null },
     live, qr_text: storeQrText(s.code), store_code: s.code, network: await networkInfo(s.retailer_id),
   });
 }));
@@ -82,7 +82,7 @@ async function networkInfo(me: number) {
 
 storeRouter.put('/me', asyncHandler(async (req, res) => {
   const b = z.object({
-    name: z.string().trim().min(2).max(120).optional(), description: optText(500), phone: z.string().regex(/^\d{10}$/).nullable().optional(),
+    name: z.string().trim().min(2).max(120).optional(), description: optText(500), about_text: optText(2000), phone: z.string().regex(/^\d{10}$/).nullable().optional(),
     whatsapp_url: optText(255), facebook_url: optText(255), instagram_url: optText(255), youtube_url: optText(255),
     address: optText(255), pincode: z.string().regex(/^\d{6}$/).nullable().optional(), lat: z.number().min(-90).max(90).nullable().optional(), lng: z.number().min(-180).max(180).nullable().optional(),
     opens_at: clock, closes_at: clock, open_override: z.union([z.literal(0), z.literal(1)]).nullable().optional(),
@@ -95,7 +95,7 @@ storeRouter.put('/me', asyncHandler(async (req, res) => {
   const s = await myStore(req);
   const sets: string[] = []; const args: unknown[] = [];
   const put = (col: string, v: unknown) => { sets.push(`${col} = ?`); args.push(v); };
-  for (const k of ['name', 'description', 'phone', 'whatsapp_url', 'facebook_url', 'instagram_url', 'youtube_url', 'address', 'pincode', 'lat', 'lng', 'opens_at', 'closes_at', 'open_override', 'delivery_minutes_min', 'delivery_minutes_max', 'upi_id', 'upi_payee'] as const)
+  for (const k of ['name', 'description', 'about_text', 'phone', 'whatsapp_url', 'facebook_url', 'instagram_url', 'youtube_url', 'address', 'pincode', 'lat', 'lng', 'opens_at', 'closes_at', 'open_override', 'delivery_minutes_min', 'delivery_minutes_max', 'upi_id', 'upi_payee'] as const)
     if ((b as any)[k] !== undefined) put(k, (b as any)[k]);
   if (b.delivery_enabled !== undefined) put('delivery_enabled', b.delivery_enabled ? 1 : 0);
   if (b.pickup_enabled !== undefined) put('pickup_enabled', b.pickup_enabled ? 1 : 0);
@@ -227,6 +227,22 @@ storeRouter.post('/me/photo/:photoId/cover', asyncHandler(async (req, res) => {
 storeRouter.delete('/me/photo/:photoId', asyncHandler(async (req, res) => {
   const s = await myStore(req);
   res.json(await removeShopPhoto(s.retailer_id, idParam(req, 'photoId')));
+}));
+
+// The shop's papers (GST certificate, licence...) shown on "About us". The picture is the request body; what it is goes in the query.
+const docMeta = z.object({ kind: z.enum(DOC_KINDS).default('other'), title: z.string().trim().max(80).optional(), number: z.string().trim().max(40).optional() });
+storeRouter.post('/me/documents', rawImage, asyncHandler(async (req, res) => {
+  const s = await myStore(req);
+  const meta = docMeta.parse(req.query);
+  const r = await addStoreDocument(s.retailer_id, meta, req.body, req.auth!.userId);
+  await audit(req.auth!.userId, 'store.document_added', 'retailer_store', s.retailer_id, { kind: meta.kind });
+  res.status(201).json(r);
+}));
+storeRouter.delete('/me/documents/:docId', asyncHandler(async (req, res) => {
+  const s = await myStore(req);
+  const r = await removeStoreDocument(s.retailer_id, idParam(req, 'docId'));
+  await audit(req.auth!.userId, 'store.document_removed', 'retailer_store', s.retailer_id);
+  res.json(r);
 }));
 
 storeRouter.delete('/products/:id', asyncHandler(async (req, res) => {
