@@ -118,13 +118,26 @@ export function sniffImage(b: Buffer): ImageMime | null {
   return null;
 }
 
+/**
+ * True when the upload folder sits inside the app folder. A host that replaces the app folder on every deploy (Hostinger does) then
+ * deletes every uploaded picture with it, while the database still lists them: the app shows blank or 404 pictures.
+ */
+export function uploadsInsideApp(dir: string, appDir: string = process.cwd()): boolean {
+  const app = path.resolve(appDir);
+  const rel = path.relative(app, path.resolve(app, dir));         // a relative dir is relative to the app folder
+  return rel === '' || (!rel.startsWith('..') && !path.isAbsolute(rel));
+}
+
 /** Where files go and whether that place works, for /health: a missing or read-only upload folder is found before the first upload fails. */
-export async function storageStatus(): Promise<{ storage: string; storage_ok: boolean; storage_problem?: string }> {
+export async function storageStatus(): Promise<{ storage: string; storage_ok: boolean; storage_problem?: string; storage_persistent: boolean; storage_warning?: string }> {
   const kind = process.env.STORAGE ?? (process.env.VERCEL ? 'db' : 'local');
-  if (kind !== 'local') return { storage: kind, storage_ok: true };
+  if (kind !== 'local') return { storage: kind, storage_ok: true, storage_persistent: true };      // a bucket or the database outlives every deploy
+  // local disk: safe across deploys only when the folder is outside the app folder
+  const inside = uploadsInsideApp(root());
+  const keep = inside ? { storage_persistent: false, storage_warning: 'UPLOAD_DIR is inside the app folder: a redeploy deletes every uploaded picture. Set UPLOAD_DIR to a folder outside the app (or use STORAGE=db or a bucket).' } : { storage_persistent: true };
   try {
     await fs.promises.mkdir(root(), { recursive: true });
     await fs.promises.access(root(), fs.constants.W_OK);
-    return { storage: 'local', storage_ok: true };
-  } catch (e: any) { return { storage: 'local', storage_ok: false, storage_problem: String(e?.code ?? 'UNWRITABLE') }; }
+    return { storage: 'local', storage_ok: true, ...keep };
+  } catch (e: any) { return { storage: 'local', storage_ok: false, storage_problem: String(e?.code ?? 'UNWRITABLE'), ...keep }; }
 }

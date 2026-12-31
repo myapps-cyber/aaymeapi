@@ -50,6 +50,8 @@ async function prepare() {
   await attachSocket(http).catch((e) => logger.error({ err: e }, 'socket setup failed'));
   ready = true;
   logger.info('AAYME API ready');
+  // pictures kept inside the app folder are deleted by the next deploy: say so in the log at every start (and on /health)
+  storageStatus().then((st) => { if (!st.storage_persistent) logger.warn({ storage: st.storage }, st.storage_warning); }).catch(() => {});
   startJobs();
   startReportWorker();
   startSupportWorker();
